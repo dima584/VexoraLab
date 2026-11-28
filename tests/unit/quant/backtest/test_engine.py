@@ -9,8 +9,13 @@ import datetime
 import unittest
 
 from vexora.data.contracts import ohlcv_row_from_dict
-from vexora.quant.backtest import BacktestEngine, DataIntegrityError, SignalError
-from vexora.quant.backtest.models import ExitReason, TradeSignal, TradeSide
+from vexora.quant.backtest import (
+    BacktestEngine,
+    DataIntegrityError,
+    SignalError,
+    ZERO_COST_CONFIG,
+)
+from vexora.quant.backtest.models import ExitReason, RejectedSignal, TradeSignal, TradeSide
 
 _UTC = datetime.timezone.utc
 _START = datetime.datetime(2024, 1, 15, 0, 0, 0, tzinfo=_UTC)
@@ -68,7 +73,7 @@ class TestLongTakeProfit(unittest.TestCase):
             _candle(0, 100.0, 110.0, 95.0, 108.0),
             _candle(1, 108.0, 125.0, 105.0, 120.0),
         ]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.LONG, 90.0, 120.0))
         result = engine.run()
 
@@ -92,7 +97,7 @@ class TestLongStopLoss(unittest.TestCase):
             _candle(0, 100.0, 105.0, 99.0, 104.0),
             _candle(1, 104.0, 110.0, 90.0, 102.0),
         ]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.LONG, 95.0, 130.0))
         result = engine.run()
 
@@ -113,7 +118,7 @@ class TestShortTakeProfit(unittest.TestCase):
             _candle(0, 100.0, 105.0, 95.0, 100.0),
             _candle(1, 100.0, 108.0, 88.0, 95.0),
         ]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.SHORT, 110.0, 90.0))
         result = engine.run()
 
@@ -130,7 +135,7 @@ class TestShortStopLoss(unittest.TestCase):
             _candle(0, 100.0, 104.0, 96.0, 100.0),
             _candle(1, 100.0, 108.0, 94.0, 99.0),
         ]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.SHORT, 105.0, 95.0))
         result = engine.run()
 
@@ -144,7 +149,7 @@ class TestShortStopLoss(unittest.TestCase):
 class TestBothLevelsSameCandle(unittest.TestCase):
     def test_sl_wins_when_both_touched(self) -> None:
         candles = [_candle(0, 100.0, 125.0, 90.0, 110.0)]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.LONG, 95.0, 115.0))
         result = engine.run()
 
@@ -162,7 +167,7 @@ class TestAdverseGapThroughStop(unittest.TestCase):
             _candle(0, 100.0, 105.0, 98.0, 104.0),
             _candle(1, 90.0, 94.0, 85.0, 88.0),
         ]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.LONG, 95.0, 130.0))
         result = engine.run()
 
@@ -178,7 +183,7 @@ class TestAdverseGapThroughStop(unittest.TestCase):
             _candle(0, 100.0, 102.0, 98.0, 100.0),
             _candle(1, 108.0, 112.0, 104.0, 110.0),
         ]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.SHORT, 105.0, 90.0))
         result = engine.run()
 
@@ -195,7 +200,7 @@ class TestTakeProfitFillsAtTargetConservatively(unittest.TestCase):
             _candle(0, 100.0, 105.0, 98.0, 104.0),
             _candle(1, 115.0, 120.0, 112.0, 118.0),
         ]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.LONG, 90.0, 110.0))
         result = engine.run()
 
@@ -208,7 +213,7 @@ class TestTakeProfitFillsAtTargetConservatively(unittest.TestCase):
             _candle(0, 100.0, 102.0, 98.0, 100.0),
             _candle(1, 85.0, 88.0, 80.0, 87.0),
         ]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.SHORT, 110.0, 90.0))
         result = engine.run()
 
@@ -220,7 +225,7 @@ class TestTakeProfitFillsAtTargetConservatively(unittest.TestCase):
 class TestEntryCandleExits(unittest.TestCase):
     def test_entry_candle_stop_loss(self) -> None:
         candles = [_candle(0, 100.0, 105.0, 90.0, 104.0)]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.LONG, 95.0, 130.0))
         result = engine.run()
 
@@ -233,7 +238,7 @@ class TestEntryCandleExits(unittest.TestCase):
 
     def test_entry_candle_take_profit(self) -> None:
         candles = [_candle(0, 100.0, 115.0, 98.0, 104.0)]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.LONG, 90.0, 110.0))
         result = engine.run()
 
@@ -246,7 +251,7 @@ class TestEntryCandleExits(unittest.TestCase):
     def test_entry_candle_adverse_gap_flat(self) -> None:
         # Open itself breaches the stop: entry and exit at the open price.
         candles = [_candle(0, 90.0, 95.0, 85.0, 89.0)]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.LONG, 95.0, 130.0))
         result = engine.run()
 
@@ -264,7 +269,7 @@ class TestNextCandleEntryNoLookAhead(unittest.TestCase):
             _candle(0, 100.0, 115.0, 95.0, 110.0),
             _candle(1, 110.0, 125.0, 108.0, 120.0),
         ]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(
             TradeSignal(
                 symbol=_SYMBOL,
@@ -289,7 +294,7 @@ class TestNextCandleEntryNoLookAhead(unittest.TestCase):
             _candle(0, 100.0, 110.0, 95.0, 108.0),
             _candle(1, 108.0, 205.0, 104.0, 110.0),
         ]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         # Signal exactly at C0 close (01:00) enters C1 at its open.
         engine.submit_signal(
             TradeSignal(
@@ -317,7 +322,7 @@ class TestSequentialTrades(unittest.TestCase):
             _candle(2, 118.0, 122.0, 110.0, 120.0),
             _candle(3, 120.0, 125.0, 118.0, 122.0),
         ]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.LONG, 90.0, 120.0))
         # Second signal arrives while the first position is open; it must be
         # filled only after the first trade closes.
@@ -356,13 +361,17 @@ class TestOverlappingSignalRejected(unittest.TestCase):
         ]
         first = _signal(0, TradeSide.LONG, 90.0, 200.0)
         second = _signal(30, TradeSide.LONG, 90.0, 200.0)
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(first)
         engine.submit_signal(second)
         result = engine.run()
 
         self.assertEqual(result.trade_count, 0)
-        self.assertEqual(result.rejected_signals, (second,))
+        self.assertEqual(len(result.rejected_signals), 1)
+        rejected = result.rejected_signals[0]
+        self.assertIsInstance(rejected, RejectedSignal)
+        self.assertEqual(rejected.signal, second)
+        self.assertIn("overlap", rejected.reason)
         self.assertIsNotNone(result.open_position)
         self.assertEqual(result.open_position.position.entry_price, 100.0)
 
@@ -373,7 +382,7 @@ class TestEndOfDataOpenPosition(unittest.TestCase):
             _candle(0, 100.0, 110.0, 95.0, 108.0),
             _candle(1, 108.0, 115.0, 105.0, 112.0),
         ]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.LONG, 90.0, 200.0))
         result = engine.run()
 
@@ -394,7 +403,7 @@ class TestEndOfDataOpenPosition(unittest.TestCase):
 class TestSignalAfterEndOfData(unittest.TestCase):
     def test_unfilled_signal_reported(self) -> None:
         candles = [_candle(0, 100.0, 110.0, 95.0, 108.0)]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         late_signal = _signal(120, TradeSide.LONG, 90.0, 120.0)
         engine.submit_signal(late_signal)
         result = engine.run()
@@ -439,7 +448,7 @@ class TestUTCTimestampPreservation(unittest.TestCase):
                 }
             ),
         ]
-        engine = BacktestEngine(_SYMBOL, candles)
+        engine = BacktestEngine(_SYMBOL, candles, cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0, TradeSide.LONG, 90.0, 120.0))
         result = engine.run()
 
@@ -471,7 +480,7 @@ class TestInputDataIntegrity(unittest.TestCase):
             BacktestEngine("1000PEPE/USDT:USDT", [_candle(0, 100.0, 110.0, 95.0, 108.0)])
 
     def test_signal_wrong_symbol_rejected(self) -> None:
-        engine = BacktestEngine(_SYMBOL, [_candle(0, 100.0, 110.0, 95.0, 108.0)])
+        engine = BacktestEngine(_SYMBOL, [_candle(0, 100.0, 110.0, 95.0, 108.0)], cost_config=ZERO_COST_CONFIG)
         bad = TradeSignal(
             symbol="1000PEPE/USDT:USDT",
             timestamp_utc=_START,
@@ -486,7 +495,7 @@ class TestInputDataIntegrity(unittest.TestCase):
     def test_input_rows_not_modified(self) -> None:
         row = _candle(0, 100.0, 110.0, 95.0, 108.0)
         before = (row.open, row.high, row.low, row.close, row.open_utc, row.close_utc)
-        engine = BacktestEngine(_SYMBOL, [row])
+        engine = BacktestEngine(_SYMBOL, [row], cost_config=ZERO_COST_CONFIG)
         engine.submit_signal(_signal(0))
         engine.run()
         after = (row.open, row.high, row.low, row.close, row.open_utc, row.close_utc)

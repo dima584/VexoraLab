@@ -1,6 +1,6 @@
 """Trade models for the deterministic event-driven execution core.
 
-Phase 1.0 — Task 1.1: Execution Core.
+Phase 1.0 — Tasks 1.1 & 1.2: Execution Core + Trading Costs.
 
 All models are immutable dataclasses. Timestamps are UTC-aware datetimes.
 Prices and quantities are plain real numbers (float), consistent with the
@@ -103,7 +103,13 @@ class Position:
 
 @dataclass(frozen=True)
 class ExecutedTrade:
-    """A realized (closed) trade. gross_pnl is the realized PnL before fees."""
+    """A realized (closed) trade.
+
+    Prices recorded are the *actual slipped fill prices* (entry_price /
+    exit_price), which is what gross PnL is computed from. The pre-slippage
+    reference prices are recorded separately. Fees are charged per side.
+    Leverage is not applied to PnL.
+    """
 
     symbol: str
     side: TradeSide
@@ -114,6 +120,19 @@ class ExecutedTrade:
     exit_timestamp_utc: datetime.datetime
     exit_reason: ExitReason
     gross_pnl: float
+    # Pre-slippage reference prices (candle open for entry; stop/target/open
+    # for exit).
+    reference_entry_price: float
+    reference_exit_price: float
+    # Actual slipped fill prices (entry_price / exit_price mirror these).
+    actual_entry_price: float
+    actual_exit_price: float
+    # Fees charged per executed side.
+    entry_fee: float
+    exit_fee: float
+    total_fees: float
+    # Net PnL = gross PnL - entry fee - exit fee.
+    net_pnl: float
 
     @property
     def realized_pnl(self) -> float:
@@ -132,6 +151,49 @@ class OpenPosition:
 
 
 @dataclass(frozen=True)
+class RejectedSignal:
+    """A signal that was not executed, with an explicit reason."""
+
+    signal: TradeSignal
+    reason: str
+
+
+@dataclass(frozen=True)
+class EquitySnapshot:
+    """Immutable equity snapshot at a point in time.
+
+    Parameters
+    ----------
+    timestamp_utc : datetime.datetime
+        Snapshot time (UTC-aware).
+    wallet_balance : float
+        Cash wallet balance (fees deducted, margin reserved but not
+        deducted).
+    equity : float
+        Wallet balance + unrealized PnL.
+    realized_pnl : float
+        Cumulative realized net PnL.
+    unrealized_pnl : float
+        Unrealized PnL on the open position marked at the last close.
+    used_margin : float
+        Initial margin currently reserved.
+    available_margin : float
+        Equity - used margin.
+    cumulative_fees : float
+        Cumulative fees paid to date.
+    """
+
+    timestamp_utc: datetime.datetime
+    wallet_balance: float
+    equity: float
+    realized_pnl: float
+    unrealized_pnl: float
+    used_margin: float
+    available_margin: float
+    cumulative_fees: float
+
+
+@dataclass(frozen=True)
 class BacktestResult:
     """Deterministic simulation outcome."""
 
@@ -139,9 +201,16 @@ class BacktestResult:
     candles_processed: int
     trades: tuple[ExecutedTrade, ...]
     open_position: OpenPosition | None
-    rejected_signals: tuple[TradeSignal, ...]
+    rejected_signals: tuple[RejectedSignal, ...]
     unfilled_signals: tuple[TradeSignal, ...]
     total_realized_pnl: float
+    total_net_pnl: float
+    total_fees: float
+    equity_curve: tuple[EquitySnapshot, ...]
+    final_wallet_balance: float
+    final_equity: float
+    final_used_margin: float
+    final_available_margin: float
 
     @property
     def trade_count(self) -> int:

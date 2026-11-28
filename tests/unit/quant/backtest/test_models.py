@@ -127,9 +127,19 @@ class TestExecutedTrade(unittest.TestCase):
             exit_timestamp_utc=ts,
             exit_reason=ExitReason.TAKE_PROFIT,
             gross_pnl=40.0,
+            reference_entry_price=100.0,
+            reference_exit_price=120.0,
+            actual_entry_price=100.0,
+            actual_exit_price=120.0,
+            entry_fee=0.0,
+            exit_fee=0.0,
+            total_fees=0.0,
+            net_pnl=40.0,
         )
         self.assertEqual(trade.realized_pnl, 40.0)
         self.assertEqual(trade.gross_pnl, 40.0)
+        self.assertEqual(trade.net_pnl, 40.0)
+        self.assertEqual(trade.total_fees, 0.0)
 
     def test_pnl_short(self) -> None:
         ts = datetime.datetime(2024, 1, 15, 1, 0, 0, tzinfo=_UTC)
@@ -143,8 +153,18 @@ class TestExecutedTrade(unittest.TestCase):
             exit_timestamp_utc=ts,
             exit_reason=ExitReason.TAKE_PROFIT,
             gross_pnl=20.0,
+            reference_entry_price=100.0,
+            reference_exit_price=90.0,
+            actual_entry_price=100.0,
+            actual_exit_price=90.0,
+            entry_fee=0.0,
+            exit_fee=0.0,
+            total_fees=0.0,
+            net_pnl=20.0,
         )
         self.assertEqual(trade.realized_pnl, 20.0)
+        self.assertEqual(trade.gross_pnl, 20.0)
+        self.assertEqual(trade.net_pnl, 20.0)
 
 
 class TestOpenPosition(unittest.TestCase):
