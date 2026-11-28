@@ -1,0 +1,156 @@
+# =============================================================================
+# VEXORA LAB — pyproject.toml
+# Phase 1.0 Task 1.0.1 — Project Skeleton
+# =============================================================================
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name        = "vexora"
+version     = "0.1.0"
+description = "Vexora Lab — quantitative trading research platform"
+readme      = "README.md"
+requires-python = ">=3.12,<3.13"
+
+authors = [
+    { name = "Vexora Lab" }
+]
+
+keywords = [
+    "quantitative-finance",
+    "backtesting",
+    "market-data",
+    "trading-research",
+]
+
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+    "Topic :: Office/Business :: Financial :: Investment",
+]
+
+# ---------------------------------------------------------------------------
+# Core runtime dependencies
+# Quant and data packages only. No network, no DB, no UI here.
+# ---------------------------------------------------------------------------
+dependencies = [
+    "polars>=1.14.0,<2.0",
+    "pyarrow>=18.0.0,<27.0",
+    "duckdb>=1.1.0,<2.1",
+    "pydantic>=2.10.0,<2.15",
+]
+
+# ---------------------------------------------------------------------------
+# Optional extras
+# ---------------------------------------------------------------------------
+[project.optional-dependencies]
+# Adapter for migrating legacy pkl data caches from the original trading bot.
+# Restricted: pickle is NOT a complete security boundary — use only with
+# trusted, internally-generated pkl files.
+legacy-import = [
+    "pandas>=2.2.2,<3.0",
+    "numpy>=1.26.4,<2.3",
+]
+
+dev = [
+    "pytest>=8.3.0,<9.0",
+    "mypy>=1.13.0,<2.0",
+    "ruff>=0.8.0,<1.0",
+    "pip-tools>=7.4.0,<8.0",
+]
+
+# ---------------------------------------------------------------------------
+# Hatchling src-layout configuration
+# ---------------------------------------------------------------------------
+[tool.hatch.build.targets.wheel]
+packages = ["src/vexora"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/",
+    "tests/",
+    "docs/",
+    "pyproject.toml",
+    "README.md",
+    "AGENTS.md",
+]
+
+# ---------------------------------------------------------------------------
+# Pytest configuration
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths    = ["tests"]
+pythonpath   = ["src"]
+addopts      = "-v --tb=short"
+filterwarnings = [
+    "error",
+    "ignore::DeprecationWarning",
+]
+
+# ---------------------------------------------------------------------------
+# Ruff — linting and formatting
+# ---------------------------------------------------------------------------
+[tool.ruff]
+target-version = "py312"
+line-length    = 100
+src            = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # Pyflakes
+    "I",    # isort
+    "UP",   # pyupgrade
+    "B",    # flake8-bugbear
+    "C4",   # flake8-comprehensions
+    "SIM",  # flake8-simplify
+    "TCH",  # flake8-type-checking
+    "TID",  # flake8-tidy-imports
+    "PL",   # pylint
+]
+ignore = [
+    "PLR2004",  # magic value comparison — acceptable in test assertions
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["vexora"]
+
+# ---------------------------------------------------------------------------
+# Mypy — static type checking
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version          = "3.12"
+strict                  = true
+files                   = ["src/vexora"]
+explicit_package_bases  = true
+mypy_path               = "src"
+warn_unused_ignores     = true
+warn_return_any         = true
+disallow_any_generics   = true
+
+[[tool.mypy.overrides]]
+module = "duckdb.*"
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------------------
+# Lock-file strategy (uv)
+# ---------------------------------------------------------------------------
+# This project uses uv for deterministic dependency locking.
+#
+# STATUS: uv is NOT currently installed in this environment.
+# uv.lock has NOT been generated and must NOT be fabricated.
+#
+# To generate the lock file once uv is installed:
+#   uv lock --python 3.12
+#
+# Alternatively, using pip-tools (requires network):
+#   pip install pip-tools
+#   pip-compile --generate-hashes pyproject.toml -o requirements.lock
+#
+# The uv.lock file, once generated, SHOULD be committed to version control.
+#
+# Reference: https://docs.astral.sh/uv/concepts/projects/
