@@ -122,7 +122,7 @@ All implementation tasks are tagged as `Phase X.Y — Task X.Y.Z`.
 Do not start a new task without explicit user authorization.
 Always stop at the approved task boundary and report results.
 
-Current status: **Phase 1.0 — Task 1.0.1 (Project Skeleton) — COMPLETE**
+Current status: **Phase 1.0 — Task 1.0.2 (Data Layer MVP) — COMPLETE**
 
 ---
 
@@ -148,7 +148,15 @@ VexoraLab/
 │       ├── quant/
 │       │   └── __init__.py    # Quant engine skeleton
 │       └── data/
-│           └── __init__.py    # Data infrastructure skeleton
+│           ├── __init__.py    # Package exports
+│           ├── errors.py      # Typed data-layer exceptions
+│           ├── symbols.py     # Instrument identity and legacy symbol provenance
+│           ├── timestamps.py  # UTC timestamps, half-open intervals, timeframe validation
+│           ├── contracts.py   # Pydantic v2 models: OHLCVRow, ExchangeInfo
+│           ├── validation.py  # OHLCV validation (chronology, duplicates, gaps, OHLC, volume)
+│           ├── storage.py     # Immutable Parquet storage with versioned partitions
+│           ├── manifest.py    # Dataset manifests with content_sha256 and dataset_id
+│           └── catalog.py     # DuckDB dataset registry and analytical query layer
 ├── tests/
 │   ├── __init__.py
 │   └── unit/
@@ -156,11 +164,20 @@ VexoraLab/
 │       └── data/
 │           ├── __init__.py
 │           ├── fixtures.py    # Synthetic stdlib-only test fixtures
-│           └── test_import_isolation.py  # AST-based isolation check
+│           ├── test_import_isolation.py  # AST-based isolation check
+│           ├── test_errors.py
+│           ├── test_symbols.py
+│           ├── test_timestamps.py
+│           ├── test_contracts.py
+│           ├── test_validation.py
+│           ├── test_storage.py
+│           ├── test_manifest.py
+│           ├── test_catalog.py
+│           └── test_integration_pipeline.py
 ├── docs/
 │   └── architecture.md        # Phase 0 audit + Phase 1.0 design decisions
 ├── pyproject.toml
 ├── .gitignore
 ├── AGENTS.md                  # This file
-└── README.md                  # (to be added)
+└── README.md
 ```
