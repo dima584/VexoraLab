@@ -45,6 +45,8 @@ class ResearchResult:
     backtest_result: BacktestResult
     performance_metrics: PerformanceMetrics
     report: dict
+    cost_config: dict
+    portfolio_config: dict
 
 
 def run_historical_backtest(
@@ -170,6 +172,15 @@ def run_historical_backtest(
         backtest_result=backtest_result,
         performance_metrics=performance_metrics,
         report=report,
+        cost_config={
+            "taker_fee_rate": cost_config.taker_fee_rate,
+            "slippage_rate": cost_config.slippage_rate,
+        },
+        portfolio_config={
+            "initial_balance": portfolio_config.initial_balance,
+            "leverage": portfolio_config.leverage,
+            "max_margin_utilization": portfolio_config.max_margin_utilization,
+        },
     )
 
 

@@ -28,12 +28,15 @@ def build_research_report(
     strategy_parameters: dict[str, Any],
     symbol: str,
     timeframe_minutes: int,
+    cost_config: dict[str, Any] | None = None,
+    portfolio_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Wrap a backtest report with research metadata.
 
     The existing backtest report schema is preserved verbatim under the
     ``backtest_report`` key. Research metadata (dataset_id, strategy
-    parameters, symbol, timeframe) is added at the top level.
+    parameters, symbol, timeframe, cost config, portfolio config) is added
+    at the top level.
 
     Parameters
     ----------
@@ -47,6 +50,10 @@ def build_research_report(
         Canonical Vexora symbol.
     timeframe_minutes : int
         Candle timeframe in minutes.
+    cost_config : dict | None
+        Trading cost configuration (taker_fee_rate, slippage_rate).
+    portfolio_config : dict | None
+        Portfolio configuration (initial_balance, leverage, max_margin_utilization).
 
     Returns
     -------
@@ -59,6 +66,8 @@ def build_research_report(
         "symbol": symbol,
         "timeframe_minutes": timeframe_minutes,
         "strategy_parameters": strategy_parameters,
+        "cost_config": cost_config,
+        "portfolio_config": portfolio_config,
         "backtest_report": backtest_report,
     }
 
@@ -156,6 +165,8 @@ def export_research_result(
         strategy_parameters=result.strategy_parameters,
         symbol=result.symbol,
         timeframe_minutes=result.tf_minutes,
+        cost_config=result.cost_config,
+        portfolio_config=result.portfolio_config,
     )
     return export_report(research_report, output_dir=output_dir, filename=filename)
 

@@ -2,10 +2,11 @@
 
 Phase 1.0 — Task 1.4: Historical Research Pipeline.
 (Extended in Task 1.6: Execution Diagnostics & Realistic Position Sizing.)
+(Extended in Task 1.7: Explicit dataset selection.)
 
 Usage
 -----
-    python examples/run_historical_backtest.py [SYMBOL] [TF_MINUTES] [START_UTC] [END_UTC] [--quantity Q] [--output-dir DIR]
+    python examples/run_historical_backtest.py [SYMBOL] [TF_MINUTES] [START_UTC] [END_UTC] [--quantity Q] [--output-dir DIR] [--dataset-id ID]
 
 Example target
 --------------
@@ -32,9 +33,9 @@ from pathlib import Path
 
 from vexora.data.catalog import DatasetCatalog
 
-from vexora.quant.backtest import ZERO_COST_CONFIG
-from vexora.quant.backtest.costs import PortfolioConfig
+from vexora.quant.backtest.costs import PortfolioConfig, TradingCostConfig
 from vexora.quant.backtest.research import (
+    AmbiguousDatasetError,
     DatasetNotFoundError,
     SMACrossoverStrategy,
     build_research_report,
@@ -98,6 +99,15 @@ def main(argv: list[str] | None = None) -> int:
         default=_DEFAULT_OUTPUT_DIR,
         help="Output directory for the JSON report (default: reports)",
     )
+    parser.add_argument(
+        "--dataset-id",
+        type=str,
+        default=None,
+        help=(
+            "Exact registered dataset_id to use. If omitted and multiple "
+            "datasets match the symbol/timeframe, an ambiguity error is shown."
+        ),
+    )
     args = parser.parse_args(argv)
 
     # Parse and validate the date range.
@@ -117,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         catalog.close()
 
-    # Find a registered dataset matching the request.
+    # Find registered datasets matching the request.
     matches = [
         d
         for d in datasets
@@ -140,8 +150,31 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    # Use the first matching registered dataset.
-    dataset = matches[0]
+    # Resolve the dataset to use.
+    if args.dataset_id is not None:
+        exact = [d for d in matches if d["dataset_id"] == args.dataset_id]
+        if not exact:
+            ids = ", ".join(d["dataset_id"][:12] for d in matches)
+            print(
+                f"ERROR: No registered dataset with dataset_id={args.dataset_id!r} "
+                f"for symbol={args.symbol!r} tf_minutes={args.tf_minutes}. "
+                f"Available IDs: {ids}.",
+                file=sys.stderr,
+            )
+            return 2
+        dataset = exact[0]
+    else:
+        if len(matches) > 1:
+            ids = ", ".join(d["dataset_id"][:12] for d in matches)
+            print(
+                f"ERROR: Multiple datasets registered for "
+                f"symbol={args.symbol!r} tf_minutes={args.tf_minutes}: {ids}. "
+                "Provide --dataset-id to select a specific version.",
+                file=sys.stderr,
+            )
+            return 2
+        dataset = matches[0]
+
     print(
         f"Using dataset {dataset['dataset_id']} "
         f"({dataset['symbol']} {dataset['tf_minutes']}m, "
@@ -158,6 +191,9 @@ def main(argv: list[str] | None = None) -> int:
         take_profit_pct=0.10,
     )
 
+    cost_config = TradingCostConfig(taker_fee_rate=0.0004, slippage_rate=0.0005)
+    portfolio_config = PortfolioConfig(initial_balance=1000.0, leverage=1.0)
+
     try:
         result = run_historical_backtest(
             symbol=args.symbol,
@@ -165,10 +201,11 @@ def main(argv: list[str] | None = None) -> int:
             strategy=strategy,
             start_utc=start_utc,
             end_utc=end_utc,
-            cost_config=ZERO_COST_CONFIG,
-            portfolio_config=PortfolioConfig(initial_balance=1000.0, leverage=1.0),
+            dataset_id=args.dataset_id,
+            cost_config=cost_config,
+            portfolio_config=portfolio_config,
         )
-    except DatasetNotFoundError as exc:
+    except (DatasetNotFoundError, AmbiguousDatasetError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
@@ -184,6 +221,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Rejection reasons: {diag['rejection_reasons']}")
     print(f"Total net PnL:     {m.total_net_pnl:.4f} ({m.total_return_pct:.2f}%)")
     print(f"Total fees:        {m.total_fees:.4f}")
+    print(f"Cost config:       fee={cost_config.taker_fee_rate}, slippage={cost_config.slippage_rate}")
     print(f"Max drawdown:      {m.max_drawdown_absolute:.4f} ({m.max_drawdown_pct:.2f}%)")
     if m.sharpe_ratio is not None:
         print(f"Sharpe:            {m.sharpe_ratio:.4f}")
@@ -198,6 +236,8 @@ def main(argv: list[str] | None = None) -> int:
         strategy_parameters=result.strategy_parameters,
         symbol=result.symbol,
         timeframe_minutes=result.tf_minutes,
+        cost_config=result.cost_config,
+        portfolio_config=result.portfolio_config,
     )
     path = export_report(report, output_dir=args.output_dir)
     print(f"Report written to: {path}")
