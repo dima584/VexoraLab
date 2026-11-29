@@ -102,3 +102,7 @@ Thumbs.db
 ehthumbs.db
 desktop.ini
 $RECYCLE.BIN/
+
+# Local DuckDB catalogs and generated research reports
+/data/catalog/
+/reports/
