@@ -46,6 +46,22 @@ CREATE TABLE IF NOT EXISTS datasets (
     created_utc      TIMESTAMP NOT NULL,
     provenance       JSON
 );
+
+CREATE TABLE IF NOT EXISTS funding_datasets (
+    dataset_id                VARCHAR PRIMARY KEY,
+    symbol                    VARCHAR NOT NULL,
+    data_type                 VARCHAR NOT NULL,
+    version                   VARCHAR NOT NULL,
+    parquet_path              VARCHAR NOT NULL,
+    manifest_path             VARCHAR NOT NULL,
+    file_sha256               VARCHAR NOT NULL,
+    content_sha256            VARCHAR NOT NULL,
+    row_count                 INTEGER NOT NULL,
+    first_funding_time_utc    TIMESTAMP NOT NULL,
+    last_funding_time_utc     TIMESTAMP NOT NULL,
+    created_utc               TIMESTAMP NOT NULL,
+    provenance                JSON
+);
 """
 
 
@@ -92,11 +108,11 @@ class DatasetCatalog:
         self.close()
 
     # ------------------------------------------------------------------
-    # Registration
+    # OHLCV Registration
     # ------------------------------------------------------------------
 
     def register_dataset(self, manifest_path: pathlib.Path | str) -> str:
-        """Register a committed dataset version from its manifest.
+        """Register a committed OHLCV dataset version from its manifest.
 
         Parameters
         ----------
@@ -117,7 +133,6 @@ class DatasetCatalog:
         manifest = read_manifest(manifest_path)
         dataset_id = manifest["dataset_id"]
 
-        # Check if already registered
         existing = self.con.execute(
             "SELECT dataset_id FROM datasets WHERE dataset_id = ?", [dataset_id]
         ).fetchone()
@@ -128,9 +143,6 @@ class DatasetCatalog:
 
         parquet_path = manifest.get("parquet_path")
         if parquet_path is None:
-            # Derive parquet path from manifest location:
-            # data/manifests/{symbol}/{tf}/v={version}/manifest.json
-            # → data/parquet/{symbol}/{tf}/v={version}/data.parquet
             mp = pathlib.Path(manifest_path)
             parts = mp.parts
             try:
@@ -144,7 +156,6 @@ class DatasetCatalog:
                     f"Cannot derive parquet path from manifest: {manifest_path}"
                 )
 
-        # Verify parquet exists
         if not pathlib.Path(parquet_path).exists():
             raise CatalogError(
                 f"Parquet file not found for dataset {dataset_id}: {parquet_path}"
@@ -180,11 +191,102 @@ class DatasetCatalog:
         return dataset_id
 
     # ------------------------------------------------------------------
-    # Queries
+    # Funding Registration
+    # ------------------------------------------------------------------
+
+    def register_funding_dataset(
+        self, manifest_path: pathlib.Path | str
+    ) -> str:
+        """Register a committed funding rate dataset version from its manifest.
+
+        Parameters
+        ----------
+        manifest_path : pathlib.Path | str
+            Path to a funding manifest.json file.
+
+        Returns
+        -------
+        str
+            The dataset_id of the registered funding dataset.
+
+        Raises
+        ------
+        CatalogError
+            If the manifest is missing, the dataset is already registered,
+            or the Parquet file cannot be verified.
+        """
+        from vexora.data.funding.manifest import read_funding_manifest
+
+        manifest = read_funding_manifest(manifest_path)
+        dataset_id = manifest["dataset_id"]
+
+        existing = self.con.execute(
+            "SELECT dataset_id FROM funding_datasets WHERE dataset_id = ?",
+            [dataset_id],
+        ).fetchone()
+        if existing is not None:
+            raise CatalogError(
+                f"Funding dataset {dataset_id} is already registered "
+                f"in the catalog."
+            )
+
+        parquet_path = manifest.get("parquet_path")
+        if parquet_path is None:
+            mp = pathlib.Path(manifest_path)
+            parts = mp.parts
+            try:
+                manifests_idx = parts.index("manifests")
+                new_parts = list(parts)
+                new_parts[manifests_idx] = "parquet"
+                new_parts[-1] = "data.parquet"
+                parquet_path = str(pathlib.Path(*new_parts))
+            except ValueError:
+                raise CatalogError(
+                    f"Cannot derive parquet path from manifest: {manifest_path}"
+                )
+
+        if not pathlib.Path(parquet_path).exists():
+            raise CatalogError(
+                f"Parquet file not found for funding dataset "
+                f"{dataset_id}: {parquet_path}"
+            )
+
+        provenance = manifest.get("provenance", {})
+        provenance_json = json.dumps(provenance) if provenance else None
+
+        self.con.execute(
+            """
+            INSERT INTO funding_datasets
+            (dataset_id, symbol, data_type, version, parquet_path,
+             manifest_path, file_sha256, content_sha256, row_count,
+             first_funding_time_utc, last_funding_time_utc,
+             created_utc, provenance)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                dataset_id,
+                manifest["symbol"],
+                manifest.get("data_type", "funding_rate"),
+                manifest.get("version", ""),
+                parquet_path,
+                str(manifest_path),
+                manifest["file_sha256"],
+                manifest["content_sha256"],
+                manifest["row_count"],
+                manifest["first_funding_time_utc"],
+                manifest["last_funding_time_utc"],
+                manifest["created_utc"],
+                provenance_json,
+            ],
+        )
+        return dataset_id
+
+    # ------------------------------------------------------------------
+    # OHLCV Queries
     # ------------------------------------------------------------------
 
     def list_datasets(self) -> list[dict]:
-        """Return all registered datasets as a list of dicts."""
+        """Return all registered OHLCV datasets as a list of dicts."""
         rows = self.con.execute(
             """
             SELECT dataset_id, symbol, tf_minutes, version, row_count,
@@ -235,7 +337,6 @@ class DatasetCatalog:
         list[dict]
             OHLCV rows ordered by open_utc ascending.
         """
-        # Find registered dataset(s) for this symbol/tf
         if dataset_id is not None:
             rows = self.con.execute(
                 """
@@ -257,8 +358,6 @@ class DatasetCatalog:
         if not rows:
             return []
 
-        # Build a query over all matching parquet files using parameters
-        # to avoid Windows backslash escape issues in SQL strings.
         paths = [c[0].replace("\\", "/") for c in rows]
         placeholders = ", ".join(["?"] * len(paths))
         sql = f"""
@@ -288,6 +387,117 @@ class DatasetCatalog:
             d = dict(zip(columns, row))
             d["open_utc"] = self._restore_utc(d["open_utc"])
             d["close_utc"] = self._restore_utc(d["close_utc"])
+            result.append(d)
+        return result
+
+    # ------------------------------------------------------------------
+    # Funding Queries
+    # ------------------------------------------------------------------
+
+    def list_funding_datasets(self) -> list[dict]:
+        """Return all registered funding datasets as a list of dicts."""
+        rows = self.con.execute(
+            """
+            SELECT dataset_id, symbol, data_type, version, row_count,
+                   first_funding_time_utc, last_funding_time_utc,
+                   created_utc, provenance
+            FROM funding_datasets
+            ORDER BY symbol, first_funding_time_utc
+            """
+        ).fetchall()
+        columns = [
+            "dataset_id", "symbol", "data_type", "version", "row_count",
+            "first_funding_time_utc", "last_funding_time_utc",
+            "created_utc", "provenance",
+        ]
+        result = []
+        for row in rows:
+            d = dict(zip(columns, row))
+            d["first_funding_time_utc"] = self._restore_utc(
+                d["first_funding_time_utc"]
+            )
+            d["last_funding_time_utc"] = self._restore_utc(
+                d["last_funding_time_utc"]
+            )
+            d["created_utc"] = self._restore_utc(d["created_utc"])
+            result.append(d)
+        return result
+
+    def query_funding(
+        self,
+        symbol: str,
+        start_utc: datetime.datetime | None = None,
+        end_utc: datetime.datetime | None = None,
+        dataset_id: str | None = None,
+    ) -> list[dict]:
+        """Query funding rate events from registered Parquet files.
+
+        Parameters
+        ----------
+        symbol : str
+            Canonical Vexora symbol.
+        start_utc : datetime.datetime | None
+            Inclusive lower bound on funding_time_utc.
+        end_utc : datetime.datetime | None
+            Exclusive upper bound on funding_time_utc.
+        dataset_id : str | None
+            If provided, only query the specific registered dataset version.
+            If None, query all registered funding datasets matching symbol.
+
+        Returns
+        -------
+        list[dict]
+            Funding events ordered by funding_time_utc ascending.
+        """
+        if dataset_id is not None:
+            rows = self.con.execute(
+                """
+                SELECT parquet_path FROM funding_datasets
+                WHERE dataset_id = ? AND symbol = ?
+                """,
+                [dataset_id, symbol],
+            ).fetchall()
+        else:
+            rows = self.con.execute(
+                """
+                SELECT parquet_path FROM funding_datasets
+                WHERE symbol = ?
+                ORDER BY first_funding_time_utc
+                """,
+                [symbol],
+            ).fetchall()
+
+        if not rows:
+            return []
+
+        paths = [c[0].replace("\\", "/") for c in rows]
+        placeholders = ", ".join(["?"] * len(paths))
+        sql = f"""
+            SELECT canonical_symbol, exchange_symbol, funding_time_utc,
+                   funding_rate, mark_price, rate_type
+            FROM read_parquet([{placeholders}])
+            WHERE canonical_symbol = ?
+        """
+        params: list = [*paths, symbol]
+
+        if start_utc is not None:
+            sql += " AND funding_time_utc >= ?"
+            params.append(start_utc.isoformat())
+        if end_utc is not None:
+            sql += " AND funding_time_utc < ?"
+            params.append(end_utc.isoformat())
+
+        sql += " ORDER BY funding_time_utc"
+
+        rows = self.con.execute(sql, params).fetchall()
+        columns = [
+            "canonical_symbol", "exchange_symbol", "funding_time_utc",
+            "funding_rate", "mark_price", "rate_type",
+        ]
+        result = []
+        for row in rows:
+            d = dict(zip(columns, row))
+            d["funding_time_utc"] = self._restore_utc(d["funding_time_utc"])
             result.append(d)
         return result
 

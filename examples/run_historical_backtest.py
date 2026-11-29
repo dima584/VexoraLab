@@ -3,10 +3,11 @@
 Phase 1.0 — Task 1.4: Historical Research Pipeline.
 (Extended in Task 1.6: Execution Diagnostics & Realistic Position Sizing.)
 (Extended in Task 1.7: Explicit dataset selection.)
+(Extended in Task 1.8: Funding Rate Data & Backtest Accounting.)
 
 Usage
 -----
-    python examples/run_historical_backtest.py [SYMBOL] [TF_MINUTES] [START_UTC] [END_UTC] [--quantity Q] [--output-dir DIR] [--dataset-id ID]
+    python examples/run_historical_backtest.py [SYMBOL] [TF_MINUTES] [START_UTC] [END_UTC] [--quantity Q] [--output-dir DIR] [--dataset-id ID] [--funding-dataset-id ID]
 
 Example target
 --------------
@@ -108,6 +109,15 @@ def main(argv: list[str] | None = None) -> int:
             "datasets match the symbol/timeframe, an ambiguity error is shown."
         ),
     )
+    parser.add_argument(
+        "--funding-dataset-id",
+        type=str,
+        default=None,
+        help=(
+            "Exact registered funding dataset_id for settlement accounting. "
+            "If omitted, no funding is applied."
+        ),
+    )
     args = parser.parse_args(argv)
 
     # Parse and validate the date range.
@@ -182,6 +192,9 @@ def main(argv: list[str] | None = None) -> int:
         f"{dataset['first_open_utc']} -> {dataset['last_open_utc']})"
     )
 
+    if args.funding_dataset_id is not None:
+        print(f"Funding dataset: {args.funding_dataset_id}")
+
     strategy = SMACrossoverStrategy(
         symbol=args.symbol,
         fast_window=5,
@@ -202,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
             start_utc=start_utc,
             end_utc=end_utc,
             dataset_id=args.dataset_id,
+            funding_dataset_id=args.funding_dataset_id,
             cost_config=cost_config,
             portfolio_config=portfolio_config,
         )
@@ -211,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
 
     m = result.performance_metrics
     diag = result.report.get("execution_diagnostics", {})
+    fund = m if hasattr(m, 'total_funding_pnl') else None
     print(f"Signals generated: {diag.get('total_signals_generated', len(result.signals))}")
     print(f"Accepted signals:  {diag.get('accepted_signals', 0)}")
     print(f"Rejected signals:  {diag.get('rejected_signals', 0)}")
@@ -221,6 +236,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Rejection reasons: {diag['rejection_reasons']}")
     print(f"Total net PnL:     {m.total_net_pnl:.4f} ({m.total_return_pct:.2f}%)")
     print(f"Total fees:        {m.total_fees:.4f}")
+    print(f"Total funding PnL: {m.total_funding_pnl:.4f}")
+    print(f"Funding payments:  {m.funding_payments_count}")
     print(f"Cost config:       fee={cost_config.taker_fee_rate}, slippage={cost_config.slippage_rate}")
     print(f"Max drawdown:      {m.max_drawdown_absolute:.4f} ({m.max_drawdown_pct:.2f}%)")
     if m.sharpe_ratio is not None:
@@ -238,6 +255,7 @@ def main(argv: list[str] | None = None) -> int:
         timeframe_minutes=result.tf_minutes,
         cost_config=result.cost_config,
         portfolio_config=result.portfolio_config,
+        funding_dataset_id=result.funding_dataset_id,
     )
     path = export_report(report, output_dir=args.output_dir)
     print(f"Report written to: {path}")

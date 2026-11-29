@@ -30,13 +30,14 @@ def build_research_report(
     timeframe_minutes: int,
     cost_config: dict[str, Any] | None = None,
     portfolio_config: dict[str, Any] | None = None,
+    funding_dataset_id: str | None = None,
 ) -> dict[str, Any]:
     """Wrap a backtest report with research metadata.
 
     The existing backtest report schema is preserved verbatim under the
     ``backtest_report`` key. Research metadata (dataset_id, strategy
-    parameters, symbol, timeframe, cost config, portfolio config) is added
-    at the top level.
+    parameters, symbol, timeframe, cost config, portfolio config,
+    funding dataset id) is added at the top level.
 
     Parameters
     ----------
@@ -54,6 +55,8 @@ def build_research_report(
         Trading cost configuration (taker_fee_rate, slippage_rate).
     portfolio_config : dict | None
         Portfolio configuration (initial_balance, leverage, max_margin_utilization).
+    funding_dataset_id : str | None
+        Registered funding dataset identifier (may be None).
 
     Returns
     -------
@@ -68,6 +71,7 @@ def build_research_report(
         "strategy_parameters": strategy_parameters,
         "cost_config": cost_config,
         "portfolio_config": portfolio_config,
+        "funding_dataset_id": funding_dataset_id,
         "backtest_report": backtest_report,
     }
 
@@ -167,6 +171,7 @@ def export_research_result(
         timeframe_minutes=result.tf_minutes,
         cost_config=result.cost_config,
         portfolio_config=result.portfolio_config,
+        funding_dataset_id=result.funding_dataset_id,
     )
     return export_report(research_report, output_dir=output_dir, filename=filename)
 

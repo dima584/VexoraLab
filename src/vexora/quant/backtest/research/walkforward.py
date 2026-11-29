@@ -41,6 +41,7 @@ from .errors import (
     ResearchError,
 )
 from .loader import AmbiguousDatasetError, DatasetLoader
+from .registry import ResearchRunRegistry, register_walk_forward_run
 from .report import build_research_report, export_report
 from .runner import ResearchResult, run_historical_backtest
 from .strategy import Strategy
@@ -677,6 +678,8 @@ def run_walk_forward(
     *,
     config: WalkForwardConfig,
     catalog: DatasetCatalog | None = None,
+    registry: ResearchRunRegistry | None = None,
+    register_run: bool = True,
 ) -> WalkForwardResult:
     """Convenience function to run a walk-forward validation.
 
@@ -686,6 +689,12 @@ def run_walk_forward(
         Walk-forward configuration.
     catalog : DatasetCatalog | None
         Catalog instance. Defaults to a new catalog at the standard path.
+    registry : ResearchRunRegistry | None
+        Registry instance for run registration. Defaults to a new registry
+        at the standard path when ``register_run`` is True.
+    register_run : bool
+        Whether to register the completed run in the Experiment Registry
+        after report export. Defaults to True.
 
     Returns
     -------
