@@ -365,6 +365,64 @@ def _to_jsonable(obj: Any) -> Any:
     raise TypeError(f"object of type {type(obj).__name__} is not JSON serializable")
 
 
+def _build_execution_diagnostics(
+    result: BacktestResult,
+) -> dict[str, Any]:
+    """Build execution diagnostics from a backtest result.
+
+    Distinguishes signals that were accepted (entry opened), rejected
+    (explicit reason), or left unfilled (no eligible candle). Does not
+    fabricate rejection reasons or infer executions from signal count.
+    """
+    trades = tuple(result.trades)
+    rejected = tuple(result.rejected_signals)
+    unfilled = tuple(result.unfilled_signals)
+
+    accepted_count = len(trades) + (1 if result.open_position is not None else 0)
+    rejected_count = len(rejected)
+    unfilled_count = len(unfilled)
+    total_generated = accepted_count + rejected_count + unfilled_count
+
+    # Group rejection reasons.
+    reason_counts: dict[str, int] = {}
+    for r in rejected:
+        key = r.reason.split(":")[0].strip()
+        reason_counts[key] = reason_counts.get(key, 0) + 1
+
+    # Per-signal rejection details.
+    rejection_details = [
+        {
+            "signal_timestamp_utc": _isoformat(r.signal.timestamp_utc),
+            "side": r.signal.side.value,
+            "quantity": r.signal.quantity,
+            "reason": r.reason,
+        }
+        for r in rejected
+    ]
+
+    # Unfilled signal details.
+    unfilled_details = [
+        {
+            "signal_timestamp_utc": _isoformat(s.timestamp_utc),
+            "side": s.side.value,
+            "quantity": s.quantity,
+        }
+        for s in unfilled
+    ]
+
+    return {
+        "total_signals_generated": total_generated,
+        "accepted_signals": accepted_count,
+        "rejected_signals": rejected_count,
+        "unfilled_signals": unfilled_count,
+        "rejection_reasons": reason_counts,
+        "rejection_details": rejection_details,
+        "unfilled_details": unfilled_details,
+        "executed_trades": len(trades),
+        "open_position": result.open_position is not None,
+    }
+
+
 def build_backtest_report(
     result: BacktestResult,
     *,
@@ -405,6 +463,7 @@ def build_backtest_report(
             "profit_factor": metrics.profit_factor,
             "expectancy": metrics.expectancy,
         },
+        "execution_diagnostics": _build_execution_diagnostics(result),
         "trades": [
             {
                 "symbol": t.symbol,

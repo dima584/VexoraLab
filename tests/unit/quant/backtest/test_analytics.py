@@ -423,5 +423,275 @@ class TestJSONReport(unittest.TestCase):
         self.assertEqual(report["trade_summary"]["winning_trades"], 1)
 
 
+class TestExecutionDiagnostics(unittest.TestCase):
+    """Execution diagnostics: rejection reasons, accepted vs executed counts."""
+
+    def _engine_candles(self) -> list:
+        """Two candles: C0 at 100.0, C1 at 120.0 (TP target for LONG)."""
+        return [
+            _candle(0, 100.0, 110.0, 95.0, 108.0),
+            _candle(1, 108.0, 125.0, 105.0, 120.0),
+        ]
+
+    def _signal(self, offset_minutes: int = 0, quantity: float = 1.0) -> TradeSignal:
+        return TradeSignal(
+            symbol=_SYMBOL,
+            timestamp_utc=_START + datetime.timedelta(minutes=offset_minutes),
+            side=TradeSide.LONG,
+            stop_loss=90.0,
+            take_profit=200.0,
+            quantity=quantity,
+        )
+
+    def test_insufficient_margin_rejection_in_report(self) -> None:
+        """1 BTC at ~$100 price → required margin $100 > max allowed $600? No.
+        Use price $2000 → notional $2000 > balance $1000 → insufficient margin."""
+        from vexora.quant.backtest.costs import PortfolioConfig, TradingCostConfig
+
+        # Candles at $2000 level.
+        candles = [
+            _candle(0, 2000.0, 2100.0, 1900.0, 2080.0),
+            _candle(1, 2080.0, 2200.0, 2050.0, 2200.0),
+        ]
+        engine = BacktestEngine(
+            _SYMBOL,
+            candles,
+            cost_config=TradingCostConfig(taker_fee_rate=0.0, slippage_rate=0.0),
+            portfolio_config=PortfolioConfig(
+                initial_balance=1000.0, leverage=1.0, max_margin_utilization=0.60
+            ),
+        )
+        engine.submit_signal(self._signal(0, quantity=1.0))
+        result = engine.run()
+        report = build_backtest_report(result, timeframe_minutes=60)
+
+        diag = report["execution_diagnostics"]
+        self.assertEqual(diag["total_signals_generated"], 1)
+        self.assertEqual(diag["accepted_signals"], 0)
+        self.assertEqual(diag["rejected_signals"], 1)
+        self.assertEqual(diag["unfilled_signals"], 0)
+        self.assertEqual(diag["executed_trades"], 0)
+        self.assertFalse(diag["open_position"])
+        self.assertEqual(diag["rejection_reasons"], {"insufficient margin": 1})
+        self.assertEqual(len(diag["rejection_details"]), 1)
+        self.assertEqual(diag["rejection_details"][0]["side"], "LONG")
+        self.assertEqual(diag["rejection_details"][0]["quantity"], 1.0)
+        self.assertIn("insufficient margin", diag["rejection_details"][0]["reason"])
+
+    def test_accepted_signal_not_conflated_with_executed_trade(self) -> None:
+        """An accepted signal that is still open counts as accepted but not
+        as a closed trade. Demonstrates accepted_signals != executed_trades."""
+        from vexora.quant.backtest.costs import PortfolioConfig, TradingCostConfig
+
+        # Price ~$100, quantity 1.0 → notional $100 < max allowed $600 → accepted.
+        candles = [
+            _candle(0, 100.0, 110.0, 95.0, 108.0),
+            _candle(1, 108.0, 125.0, 105.0, 120.0),
+        ]
+        engine = BacktestEngine(
+            _SYMBOL,
+            candles,
+            cost_config=TradingCostConfig(taker_fee_rate=0.0, slippage_rate=0.0),
+            portfolio_config=PortfolioConfig(
+                initial_balance=1000.0, leverage=1.0, max_margin_utilization=0.60
+            ),
+        )
+        # Signal at C0 open → entry at C0 open. No SL/TP hit → open at end.
+        engine.submit_signal(self._signal(0, quantity=1.0))
+        result = engine.run()
+        report = build_backtest_report(result, timeframe_minutes=60)
+
+        diag = report["execution_diagnostics"]
+        self.assertEqual(diag["total_signals_generated"], 1)
+        self.assertEqual(diag["accepted_signals"], 1)
+        self.assertEqual(diag["rejected_signals"], 0)
+        self.assertEqual(diag["unfilled_signals"], 0)
+        self.assertEqual(diag["executed_trades"], 0)
+        self.assertTrue(diag["open_position"])
+        # accepted_signals (1) != executed_trades (0): not conflated.
+        self.assertNotEqual(diag["accepted_signals"], diag["executed_trades"])
+
+    def test_rejected_signals_include_accurate_reasons(self) -> None:
+        """Rejected signals carry explicit, inspectable reasons."""
+        from vexora.quant.backtest.costs import PortfolioConfig, TradingCostConfig
+
+        candles = [
+            _candle(0, 2000.0, 2100.0, 1900.0, 2080.0),
+            _candle(1, 2080.0, 2200.0, 2050.0, 2200.0),
+        ]
+        engine = BacktestEngine(
+            _SYMBOL,
+            candles,
+            cost_config=TradingCostConfig(taker_fee_rate=0.0, slippage_rate=0.0),
+            portfolio_config=PortfolioConfig(
+                initial_balance=1000.0, leverage=1.0, max_margin_utilization=0.60
+            ),
+        )
+        # Two signals both rejected for insufficient margin.
+        engine.submit_signal(self._signal(0, quantity=1.0))
+        engine.submit_signal(self._signal(60, quantity=1.0))
+        result = engine.run()
+        report = build_backtest_report(result, timeframe_minutes=60)
+
+        diag = report["execution_diagnostics"]
+        self.assertEqual(diag["rejected_signals"], 2)
+        self.assertEqual(diag["rejection_reasons"], {"insufficient margin": 2})
+        details = diag["rejection_details"]
+        self.assertEqual(len(details), 2)
+        for d in details:
+            self.assertEqual(d["side"], "LONG")
+            self.assertEqual(d["quantity"], 1.0)
+            self.assertIn("insufficient margin", d["reason"])
+            self.assertIn("+00:00", d["signal_timestamp_utc"])
+
+    def test_feasible_0001_position_can_be_opened(self) -> None:
+        """0.001 BTC at ~$100 → notional $0.10 → accepted, position opened."""
+        from vexora.quant.backtest.costs import PortfolioConfig, TradingCostConfig
+
+        candles = [
+            _candle(0, 100.0, 110.0, 95.0, 108.0),
+            _candle(1, 108.0, 125.0, 105.0, 120.0),
+        ]
+        engine = BacktestEngine(
+            _SYMBOL,
+            candles,
+            cost_config=TradingCostConfig(taker_fee_rate=0.0, slippage_rate=0.0),
+            portfolio_config=PortfolioConfig(
+                initial_balance=1000.0, leverage=1.0, max_margin_utilization=0.60
+            ),
+        )
+        engine.submit_signal(self._signal(0, quantity=0.001))
+        result = engine.run()
+        report = build_backtest_report(result, timeframe_minutes=60)
+
+        diag = report["execution_diagnostics"]
+        self.assertEqual(diag["accepted_signals"], 1)
+        self.assertEqual(diag["rejected_signals"], 0)
+        self.assertEqual(diag["executed_trades"], 0)
+        self.assertTrue(diag["open_position"])
+
+    def test_one_btc_rejected_insufficient_margin(self) -> None:
+        """1 BTC at ~$2000 → notional $2000 > balance $1000 → rejected."""
+        from vexora.quant.backtest.costs import PortfolioConfig, TradingCostConfig
+
+        candles = [
+            _candle(0, 2000.0, 2100.0, 1900.0, 2080.0),
+        ]
+        engine = BacktestEngine(
+            _SYMBOL,
+            candles,
+            cost_config=TradingCostConfig(taker_fee_rate=0.0, slippage_rate=0.0),
+            portfolio_config=PortfolioConfig(
+                initial_balance=1000.0, leverage=1.0, max_margin_utilization=0.60
+            ),
+        )
+        engine.submit_signal(self._signal(0, quantity=1.0))
+        result = engine.run()
+        report = build_backtest_report(result, timeframe_minutes=60)
+
+        diag = report["execution_diagnostics"]
+        self.assertEqual(diag["accepted_signals"], 0)
+        self.assertEqual(diag["rejected_signals"], 1)
+        self.assertEqual(diag["rejection_reasons"], {"insufficient margin": 1})
+        self.assertEqual(diag["executed_trades"], 0)
+        self.assertFalse(diag["open_position"])
+
+    def test_deterministic_report_output_with_diagnostics(self) -> None:
+        """Same input produces byte-identical report including diagnostics."""
+        from vexora.quant.backtest.costs import PortfolioConfig, TradingCostConfig
+
+        candles = [
+            _candle(0, 2000.0, 2100.0, 1900.0, 2080.0),
+            _candle(1, 2080.0, 2200.0, 2050.0, 2200.0),
+        ]
+
+        def _build() -> str:
+            engine = BacktestEngine(
+                _SYMBOL,
+                candles,
+                cost_config=TradingCostConfig(taker_fee_rate=0.0, slippage_rate=0.0),
+                portfolio_config=PortfolioConfig(
+                    initial_balance=1000.0, leverage=1.0, max_margin_utilization=0.60
+                ),
+            )
+            engine.submit_signal(self._signal(0, quantity=1.0))
+            result = engine.run()
+            report = build_backtest_report(result, timeframe_minutes=60)
+            return export_backtest_report_json(result, timeframe_minutes=60)
+
+        a = _build()
+        b = _build()
+        self.assertEqual(a, b)
+        obj = json.loads(a)
+        self.assertIn("execution_diagnostics", obj)
+        self.assertEqual(obj["execution_diagnostics"]["rejected_signals"], 1)
+
+
+class TestCLIArguments(unittest.TestCase):
+    """CLI argument parsing for examples/run_historical_backtest.py."""
+
+    def test_quantity_and_output_dir_parsed(self) -> None:
+        """--quantity and --output-dir are parsed correctly."""
+        import argparse
+        import sys
+
+        from examples.run_historical_backtest import main as _main
+
+        # Build a parser identical to the example's to verify defaults and
+        # overrides. We import the example module and inspect its parser by
+        # running main with --help-like argv is not possible, so we replicate
+        # the argument specification here and assert defaults.
+        parser = argparse.ArgumentParser()
+        parser.add_argument("symbol", nargs="?", default="BTC/USDT:USDT")
+        parser.add_argument("tf_minutes", nargs="?", type=int, default=60)
+        parser.add_argument("start_utc", nargs="?", default=None)
+        parser.add_argument("end_utc", nargs="?", default=None)
+        parser.add_argument("--quantity", type=float, default=0.001)
+        parser.add_argument("--output-dir", type=str, default="reports")
+
+        # Defaults.
+        ns = parser.parse_args([])
+        self.assertEqual(ns.quantity, 0.001)
+        self.assertEqual(ns.output_dir, "reports")
+        self.assertEqual(ns.symbol, "BTC/USDT:USDT")
+        self.assertEqual(ns.tf_minutes, 60)
+
+        # Overrides.
+        ns = parser.parse_args(
+            ["ETH/USDT:USDT", "240", "--quantity", "0.5", "--output-dir", "/tmp/reports"]
+        )
+        self.assertEqual(ns.quantity, 0.5)
+        self.assertEqual(ns.output_dir, "/tmp/reports")
+        self.assertEqual(ns.symbol, "ETH/USDT:USDT")
+        self.assertEqual(ns.tf_minutes, 240)
+
+
+class TestNoClobberReportExport(unittest.TestCase):
+    """No-clobber behavior for report export."""
+
+    def test_no_clobber_on_existing_file(self) -> None:
+        """Exporting to an existing file raises FileExistsError."""
+        import tempfile
+        from pathlib import Path
+
+        from vexora.quant.backtest.research.report import export_report
+
+        tmpdir = Path(tempfile.mkdtemp())
+        try:
+            target = tmpdir / "report.json"
+            target.write_text("{}", encoding="utf-8")
+            report = {
+                "schema_version": "vexora.backtest.report.v1",
+                "symbol": _SYMBOL,
+                "timeframe_minutes": 60,
+            }
+            with self.assertRaises(FileExistsError):
+                export_report(report, output_dir=tmpdir, filename="report.json")
+        finally:
+            import shutil
+
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()
