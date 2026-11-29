@@ -212,6 +212,7 @@ class DatasetCatalog:
         tf_minutes: int,
         start_utc: datetime.datetime | None = None,
         end_utc: datetime.datetime | None = None,
+        dataset_id: str | None = None,
     ) -> list[dict]:
         """Query OHLCV rows from registered Parquet files.
 
@@ -225,6 +226,9 @@ class DatasetCatalog:
             Inclusive lower bound on open_utc.
         end_utc : datetime.datetime | None
             Exclusive upper bound on open_utc.
+        dataset_id : str | None
+            If provided, only query the specific registered dataset version.
+            If None, query all registered datasets matching symbol/tf.
 
         Returns
         -------
@@ -232,21 +236,30 @@ class DatasetCatalog:
             OHLCV rows ordered by open_utc ascending.
         """
         # Find registered dataset(s) for this symbol/tf
-        candidates = self.con.execute(
-            """
-            SELECT parquet_path FROM datasets
-            WHERE symbol = ? AND tf_minutes = ?
-            ORDER BY first_open_utc
-            """,
-            [symbol, tf_minutes],
-        ).fetchall()
+        if dataset_id is not None:
+            rows = self.con.execute(
+                """
+                SELECT parquet_path FROM datasets
+                WHERE dataset_id = ? AND symbol = ? AND tf_minutes = ?
+                """,
+                [dataset_id, symbol, tf_minutes],
+            ).fetchall()
+        else:
+            rows = self.con.execute(
+                """
+                SELECT parquet_path FROM datasets
+                WHERE symbol = ? AND tf_minutes = ?
+                ORDER BY first_open_utc
+                """,
+                [symbol, tf_minutes],
+            ).fetchall()
 
-        if not candidates:
+        if not rows:
             return []
 
         # Build a query over all matching parquet files using parameters
         # to avoid Windows backslash escape issues in SQL strings.
-        paths = [c[0].replace("\\", "/") for c in candidates]
+        paths = [c[0].replace("\\", "/") for c in rows]
         placeholders = ", ".join(["?"] * len(paths))
         sql = f"""
             SELECT symbol, open_utc, close_utc, tf_minutes, open, high, low,

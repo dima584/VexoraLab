@@ -21,7 +21,7 @@ from .errors import (
     InvalidRangeError,
     ResearchError,
 )
-from .loader import DatasetLoader, load_dataset
+from .loader import AmbiguousDatasetError, DatasetLoader, load_dataset
 from .report import (
     build_research_report,
     export_backtest_result,
@@ -34,6 +34,7 @@ from .strategy import SMACrossoverStrategy, Strategy
 __all__: list[str] = [
     "DatasetLoader",
     "load_dataset",
+    "AmbiguousDatasetError",
     "Strategy",
     "SMACrossoverStrategy",
     "ResearchResult",

@@ -1,6 +1,7 @@
 """Historical data loader for the research pipeline.
 
 Phase 1.0 — Task 1.4: Historical Research Pipeline.
+(Extended in Task 1.5 with explicit dataset_id selection.)
 
 Loads a registered dataset through the existing DatasetCatalog and converts
 query results into validated OHLCVRow objects ready for simulation.
@@ -15,12 +16,18 @@ from typing import Sequence
 
 from vexora.data.catalog import DatasetCatalog
 from vexora.data.contracts import OHLCVRow, ohlcv_row_from_dict
+from vexora.data.errors import CatalogError
 from vexora.data.symbols import get_instrument
 from vexora.data.timestamps import validate_timeframe
 
 from .errors import DatasetNotFoundError, InvalidRangeError, ResearchError
 
 _UTC = datetime.timezone.utc
+
+
+class AmbiguousDatasetError(ResearchError):
+    """Raised when multiple datasets match a symbol/timeframe but no
+    dataset_id is provided to disambiguate."""
 
 
 class DatasetLoader:
@@ -36,6 +43,7 @@ class DatasetLoader:
         tf_minutes: int,
         start_utc: datetime.datetime | None = None,
         end_utc: datetime.datetime | None = None,
+        dataset_id: str | None = None,
     ) -> list[OHLCVRow]:
         """Load chronological OHLCV candles for a registered dataset.
 
@@ -49,6 +57,13 @@ class DatasetLoader:
             Inclusive lower bound on open_utc (UTC-aware).
         end_utc : datetime.datetime | None
             Exclusive upper bound on open_utc (UTC-aware).
+        dataset_id : str | None
+            Explicit dataset version to load. If provided, exactly that
+            dataset is selected. If omitted:
+
+            * exactly one matching dataset → selected automatically
+            * multiple matching datasets → AmbiguousDatasetError
+            * no matching datasets → DatasetNotFoundError
 
         Returns
         -------
@@ -59,6 +74,8 @@ class DatasetLoader:
         ------
         DatasetNotFoundError
             If no dataset is registered for the symbol/timeframe.
+        AmbiguousDatasetError
+            If multiple datasets match and no dataset_id is given.
         InvalidRangeError
             If start_utc >= end_utc, or bounds are naive.
         """
@@ -80,24 +97,56 @@ class DatasetLoader:
                 f"start_utc {start_utc!r} must be before end_utc {end_utc!r}"
             )
 
-        # Reject missing datasets before querying.
+        # Resolve which dataset(s) match the symbol/timeframe.
         registered = self._catalog.list_datasets()
-        has_dataset = any(
-            d["symbol"] == symbol and d["tf_minutes"] == tf_minutes
-            for d in registered
-        )
-        if not has_dataset:
-            raise DatasetNotFoundError(
-                f"No registered dataset for symbol={symbol!r} tf_minutes={tf_minutes}. "
-                "Register a dataset via DatasetCatalog before loading."
-            )
+        matches = [
+            d for d in registered
+            if d["symbol"] == symbol and d["tf_minutes"] == tf_minutes
+        ]
 
-        rows_dict = self._catalog.query_ohlcv(
-            symbol=symbol,
-            tf_minutes=tf_minutes,
-            start_utc=start_utc,
-            end_utc=end_utc,
-        )
+        selected_id: str | None = None
+
+        if dataset_id is not None:
+            # Exact dataset_id must select exactly that version.
+            exact = [d for d in matches if d["dataset_id"] == dataset_id]
+            if not exact:
+                raise DatasetNotFoundError(
+                    f"No registered dataset with dataset_id={dataset_id!r} "
+                    f"for symbol={symbol!r} tf_minutes={tf_minutes}."
+                )
+            selected_id = dataset_id
+        else:
+            if not matches:
+                raise DatasetNotFoundError(
+                    f"No registered dataset for symbol={symbol!r} "
+                    f"tf_minutes={tf_minutes}. "
+                    "Register a dataset via DatasetCatalog before loading."
+                )
+            if len(matches) > 1:
+                ids = ", ".join(d["dataset_id"][:12] for d in matches)
+                raise AmbiguousDatasetError(
+                    f"Multiple datasets registered for symbol={symbol!r} "
+                    f"tf_minutes={tf_minutes}: {ids}. "
+                    "Provide dataset_id to select a specific version."
+                )
+            selected_id = matches[0]["dataset_id"]
+
+        # Query the selected dataset (by dataset_id when available).
+        if selected_id is not None:
+            rows_dict = self._catalog.query_ohlcv(
+                symbol=symbol,
+                tf_minutes=tf_minutes,
+                start_utc=start_utc,
+                end_utc=end_utc,
+                dataset_id=selected_id,
+            )
+        else:
+            rows_dict = self._catalog.query_ohlcv(
+                symbol=symbol,
+                tf_minutes=tf_minutes,
+                start_utc=start_utc,
+                end_utc=end_utc,
+            )
 
         if not rows_dict:
             return []
@@ -130,6 +179,15 @@ class DatasetLoader:
                 return d["dataset_id"]
         return None
 
+    def find_dataset_ids(self, symbol: str, tf_minutes: int) -> list[str]:
+        """Return all registered dataset_ids for the symbol/timeframe."""
+        registered = self._catalog.list_datasets()
+        return [
+            d["dataset_id"]
+            for d in registered
+            if d["symbol"] == symbol and d["tf_minutes"] == tf_minutes
+        ]
+
     def __enter__(self) -> "DatasetLoader":
         return self
 
@@ -146,6 +204,7 @@ def load_dataset(
     tf_minutes: int,
     start_utc: datetime.datetime | None = None,
     end_utc: datetime.datetime | None = None,
+    dataset_id: str | None = None,
     catalog: DatasetCatalog | None = None,
 ) -> list[OHLCVRow]:
     """Convenience function: load a registered dataset as OHLCVRow objects.
@@ -159,6 +218,7 @@ def load_dataset(
             tf_minutes=tf_minutes,
             start_utc=start_utc,
             end_utc=end_utc,
+            dataset_id=dataset_id,
         )
     finally:
         loader.close()
@@ -167,6 +227,7 @@ def load_dataset(
 __all__: list[str] = [
     "DatasetLoader",
     "load_dataset",
+    "AmbiguousDatasetError",
     "DatasetNotFoundError",
     "InvalidRangeError",
     "InsufficientDataError",

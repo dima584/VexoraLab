@@ -28,7 +28,7 @@ from ..costs import DEFAULT_PORTFOLIO_CONFIG, PortfolioConfig, TradingCostConfig
 from ..engine import BacktestEngine
 from ..models import BacktestResult, TradeSignal
 from .errors import DatasetNotFoundError, InsufficientDataError, ResearchError
-from .loader import DatasetLoader
+from .loader import AmbiguousDatasetError, DatasetLoader
 from .strategy import Strategy
 
 
@@ -57,6 +57,7 @@ def run_historical_backtest(
     cost_config: TradingCostConfig | None = None,
     portfolio_config: PortfolioConfig | None = None,
     catalog: DatasetCatalog | None = None,
+    dataset_id: str | None = None,
 ) -> ResearchResult:
     """Run a complete historical backtest research workflow.
 
@@ -86,6 +87,9 @@ def run_historical_backtest(
         Portfolio / margin configuration. Defaults to the default config.
     catalog : DatasetCatalog | None
         Catalog instance. Defaults to a new catalog at the standard path.
+    dataset_id : str | None
+        Exact dataset version to load. If omitted and multiple datasets
+        match the symbol/timeframe, an AmbiguousDatasetError is raised.
 
     Returns
     -------
@@ -96,6 +100,8 @@ def run_historical_backtest(
     ------
     DatasetNotFoundError
         If no dataset is registered for the symbol/timeframe.
+    AmbiguousDatasetError
+        If multiple datasets match and no dataset_id is given.
     InsufficientDataError
         If the dataset is empty or too short for the strategy.
     """
@@ -116,6 +122,7 @@ def run_historical_backtest(
             tf_minutes=tf_minutes,
             start_utc=start_utc,
             end_utc=end_utc,
+            dataset_id=dataset_id,
         )
     finally:
         loader.close()
@@ -126,7 +133,10 @@ def run_historical_backtest(
             f"in the requested range."
         )
 
-    dataset_id = loader.find_dataset_id(symbol, tf_minutes)
+    # Report the exact selected dataset_id.
+    selected_dataset_id = loader.find_dataset_id(symbol, tf_minutes)
+    if dataset_id is not None:
+        selected_dataset_id = dataset_id
 
     # --- 3. Generate signals ---
     signals = tuple(strategy.generate_signals(candles))
@@ -151,7 +161,7 @@ def run_historical_backtest(
     report = build_backtest_report(backtest_result, timeframe_minutes=tf_minutes)
 
     return ResearchResult(
-        dataset_id=dataset_id,
+        dataset_id=selected_dataset_id,
         symbol=symbol,
         tf_minutes=tf_minutes,
         strategy_name=strategy.name,
