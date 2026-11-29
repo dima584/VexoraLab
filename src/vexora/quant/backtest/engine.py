@@ -74,6 +74,8 @@ class _ActivePosition:
         "stop_loss",
         "take_profit",
         "entry_fee",
+        "accumulated_funding_pnl",
+        "funding_payments_count",
     )
 
     def __init__(
@@ -98,10 +100,34 @@ class _ActivePosition:
         self.stop_loss = stop_loss
         self.take_profit = take_profit
         self.entry_fee = entry_fee
+        self.accumulated_funding_pnl = 0.0
+        self.funding_payments_count = 0
 
 
 class BacktestEngine:
-    """Event-driven execution engine over one chronological OHLCV series."""
+    """Event-driven execution engine over one chronological OHLCV series.
+
+    Optionally accepts funding rate events that are settled against any open
+    position at or before each candle's open timestamp. Funding settlement
+    uses the mark price and funding rate from each event; it is applied to
+    the wallet balance and tracked separately from trading fees.
+
+    Timing policy:
+        Funding events are matched to candle boundaries at second precision.
+        Binance fundingTime may carry millisecond precision, but OHLCV data
+        only supports second-precision boundaries. Timestamps are compared at
+        second precision (microseconds truncated). The exact timestamp is
+        preserved in all records; the matching policy is explicitly documented
+        and reported in analytics output.
+    """
+
+    timing_policy = (
+        "Funding events are matched to candle boundaries at second precision "
+        "(microseconds truncated for matching). Exact Binance funding_time_utc "
+        "is preserved in all records. Event ordering at a boundary: (1) settle "
+        "funding for positions open before the timestamp, (2) process new "
+        "entries at the timestamp, (3) continue candle execution."
+    )
 
     def __init__(
         self,
@@ -110,6 +136,7 @@ class BacktestEngine:
         *,
         cost_config: TradingCostConfig | None = None,
         portfolio_config: PortfolioConfig | None = None,
+        funding_events: Sequence[dict] | None = None,
     ) -> None:
         self._symbol = symbol
         if not candles:
@@ -136,6 +163,43 @@ class BacktestEngine:
         self._cost_config = cost_config or ZERO_COST_CONFIG
         self._portfolio_config = portfolio_config or DEFAULT_PORTFOLIO_CONFIG
         self._signals: list[TradeSignal] = []
+
+        # Funding events: sorted list of dicts with keys
+        # funding_time_utc, funding_rate, mark_price. Must be chronological.
+        # Exact Binance funding_time_utc is preserved (including millisecond
+        # precision). For alignment with candle boundaries (which are at
+        # second precision), timestamps are compared at second precision.
+        # This timing policy is explicitly documented in report metadata.
+        self._funding_events: tuple[dict, ...] = tuple(
+            sorted(
+                funding_events or [],
+                key=lambda e: e["funding_time_utc"],
+            )
+        )
+        # Validate funding event timestamps are UTC-aware.
+        for ev in self._funding_events:
+            if ev["funding_time_utc"].tzinfo is None:
+                raise DataIntegrityError(
+                    f"funding event timestamp {ev['funding_time_utc']!r} is not "
+                    "UTC-aware"
+                )
+        # Validate each funding event aligns with an exact candle open
+        # boundary at second precision. Binance fundingTime may carry
+        # millisecond precision, but OHLCV data only supports second-precision
+        # boundaries. The timing policy (second-precision matching) is
+        # documented in the report metadata.
+        candle_open_times = {
+            c.open_utc.replace(microsecond=0) for c in self._candles
+        }
+        for ev in self._funding_events:
+            ev_ts = ev["funding_time_utc"].replace(microsecond=0)
+            if ev_ts not in candle_open_times:
+                raise DataIntegrityError(
+                    f"funding event at {ev['funding_time_utc']!r} does not align "
+                    "with any candle open/close boundary at second precision; "
+                    "exact intrabar ordering cannot be established from OHLCV "
+                    "data alone"
+                )
 
     @property
     def symbol(self) -> str:
@@ -178,6 +242,67 @@ class BacktestEngine:
 
     def _fee(self, price: float, quantity: float) -> float:
         return abs(price * quantity) * self._cost_config.taker_fee_rate
+
+    # ------------------------------------------------------------------
+    # Funding settlement
+    # ------------------------------------------------------------------
+    def _settle_funding_at(
+        self,
+        timestamp_utc: datetime.datetime,
+    ) -> None:
+        """Settle funding events whose timestamp equals ``timestamp_utc``.
+
+        Timing policy (documented in report metadata):
+        Funding events are settled at candle boundaries at second precision.
+        Binance fundingTime may carry millisecond precision (e.g. .001s), but
+        OHLCV data only supports second-precision boundaries. Events are
+        matched to candle boundaries by comparing timestamps at second
+        precision (microseconds truncated). This is NOT silent truncation --
+        the exact timestamp is preserved in all records, and the matching
+        policy is explicitly documented.
+
+        Event ordering at a funding boundary:
+        1. Settle funding for positions open immediately before this timestamp.
+        2. Process new entries at this timestamp.
+        3. Continue candle execution.
+
+        A position opened exactly at the boundary does NOT receive or pay
+        the funding event at that boundary (settlement happens before entry
+        evaluation). A position closed before an event does not receive or
+        pay that event.
+
+        Parameters
+        ----------
+        timestamp_utc : datetime.datetime
+            Candle boundary timestamp (second precision).
+        """
+        target_ts = timestamp_utc.replace(microsecond=0)
+        while self._funding_idx < len(self._funding_events):
+            ev = self._funding_events[self._funding_idx]
+            ev_ts = ev["funding_time_utc"].replace(microsecond=0)
+            if ev_ts != target_ts:
+                if ev_ts > target_ts:
+                    break
+                self._funding_idx += 1
+                continue
+            self._funding_idx += 1
+
+            if self._position is None:
+                continue  # No position to settle funding against.
+
+            rate = ev["funding_rate"]
+            mark_price = ev["mark_price"]
+            notional = abs(self._position.quantity) * mark_price
+
+            position_direction = 1.0 if self._position.side == TradeSide.LONG else -1.0
+            funding_pnl = -position_direction * notional * rate
+
+            self._balance += funding_pnl
+            self._total_funding_pnl += funding_pnl
+            self._funding_payments_count += 1
+
+            self._position.accumulated_funding_pnl += funding_pnl
+            self._position.funding_payments_count += 1
 
     def _unrealized_pnl(
         self, position: _ActivePosition, mark_price: float
@@ -289,7 +414,8 @@ class BacktestEngine:
         else:
             gross_pnl = (position.entry_price - actual_exit) * position.quantity
 
-        net_pnl = gross_pnl - position.entry_fee - exit_fee
+        # Net PnL includes accumulated funding while the position was open.
+        net_pnl = gross_pnl - position.entry_fee - exit_fee + position.accumulated_funding_pnl
 
         # --- portfolio updates on exit ---
         self._balance += gross_pnl - exit_fee
@@ -315,6 +441,7 @@ class BacktestEngine:
             exit_fee=exit_fee,
             total_fees=position.entry_fee + exit_fee,
             net_pnl=net_pnl,
+            funding_pnl=position.accumulated_funding_pnl,
         )
 
     # ------------------------------------------------------------------
@@ -328,9 +455,11 @@ class BacktestEngine:
         self._balance = config.initial_balance
         self._used_margin = 0.0
         self._total_fees = 0.0
+        self._total_funding_pnl = 0.0
+        self._funding_payments_count = 0
         self._realized_pnl = 0.0
         self._position: _ActivePosition | None = None
-
+        self._funding_idx = 0
         signals = sorted(self._signals, key=lambda s: s.timestamp_utc)
         trades: list[ExecutedTrade] = []
         rejected: list[RejectedSignal] = []
@@ -340,9 +469,14 @@ class BacktestEngine:
         def equity_snapshot(
             timestamp_utc: datetime.datetime, mark_price: float
         ) -> None:
-            unrealized = 0.0
+            mark_to_market_unrealized = 0.0
             if self._position is not None:
-                unrealized = self._unrealized_pnl(self._position, mark_price)
+                mark_to_market_unrealized = self._unrealized_pnl(
+                    self._position, mark_price
+                )
+            # Unrealized PnL is pure mark-to-market. Funding cashflows are
+            # already reflected in wallet_balance via _settle_funding_at.
+            unrealized = mark_to_market_unrealized
             equity = self._balance + unrealized
             available = equity - self._used_margin
             equity_curve.append(
@@ -355,6 +489,7 @@ class BacktestEngine:
                     used_margin=self._used_margin,
                     available_margin=available,
                     cumulative_fees=self._total_fees,
+                    cumulative_funding_pnl=self._total_funding_pnl,
                 )
             )
 
@@ -363,6 +498,9 @@ class BacktestEngine:
 
         for candle in self._candles:
             mark = candle.close
+
+            # --- settle funding at this candle's open boundary ---
+            self._settle_funding_at(candle.open_utc)
 
             # --- entry: only when flat ---
             if self._position is None:
@@ -396,13 +534,20 @@ class BacktestEngine:
             # --- equity snapshot after processing this candle ---
             equity_snapshot(candle.close_utc, candle.close)
 
+        # --- settle any remaining funding events at the end boundary ---
+        if self._candles:
+            self._settle_funding_at(self._candles[-1].close_utc)
+
         unfilled = list(signals[sig_idx:])
 
         open_position: OpenPosition | None = None
         if self._position is not None:
             last = self._candles[-1]
             mark_price = last.close
-            unrealized = self._unrealized_pnl(self._position, mark_price)
+            # Unrealized PnL is pure mark-to-market. Funding is already in
+            # wallet_balance via _settle_funding_at.
+            mark_to_market_unrealized = self._unrealized_pnl(self._position, mark_price)
+            unrealized = mark_to_market_unrealized
             open_position = OpenPosition(
                 position=Position(
                     symbol=self._position.symbol,
@@ -414,6 +559,8 @@ class BacktestEngine:
                 mark_price=mark_price,
                 mark_timestamp_utc=last.close_utc,
                 unrealized_pnl=unrealized,
+                funding_pnl=self._position.accumulated_funding_pnl,
+                funding_payments_count=self._position.funding_payments_count,
             )
 
         final_equity = self._balance + (
@@ -423,6 +570,20 @@ class BacktestEngine:
         )
         final_available = final_equity - self._used_margin
 
+        # --- Accounting reconciliation fields ---
+        realized_gross_pnl = sum((trade.gross_pnl for trade in trades), 0.0)
+        realized_net_pnl = sum((trade.net_pnl for trade in trades), 0.0)
+        if self._position is not None:
+            unrealized_gross_pnl = self._unrealized_pnl(
+                self._position, self._candles[-1].close
+            )
+        else:
+            unrealized_gross_pnl = 0.0
+
+        # total_net_pnl = final_equity - initial_balance (includes realized
+        # trading PnL, open-position unrealized PnL, fees, and funding).
+        total_net_pnl = final_equity - self._portfolio_config.initial_balance
+
         return BacktestResult(
             symbol=self._symbol,
             candles_processed=len(self._candles),
@@ -431,13 +592,18 @@ class BacktestEngine:
             rejected_signals=tuple(rejected),
             unfilled_signals=tuple(unfilled),
             total_realized_pnl=sum((trade.gross_pnl for trade in trades), 0.0),
-            total_net_pnl=sum((trade.net_pnl for trade in trades), 0.0),
+            total_net_pnl=total_net_pnl,
             total_fees=self._total_fees,
             equity_curve=tuple(equity_curve),
             final_wallet_balance=self._balance,
             final_equity=final_equity,
             final_used_margin=self._used_margin,
             final_available_margin=final_available,
+            total_funding_pnl=self._total_funding_pnl,
+            funding_payments_count=self._funding_payments_count,
+            realized_gross_pnl=realized_gross_pnl,
+            unrealized_gross_pnl=unrealized_gross_pnl,
+            realized_net_pnl=realized_net_pnl,
         )
 
 

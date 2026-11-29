@@ -109,6 +109,8 @@ class ExecutedTrade:
     exit_price), which is what gross PnL is computed from. The pre-slippage
     reference prices are recorded separately. Fees are charged per side.
     Leverage is not applied to PnL.
+
+    ``net_pnl`` = gross_pnl - entry_fee - exit_fee + funding_pnl.
     """
 
     symbol: str
@@ -131,8 +133,11 @@ class ExecutedTrade:
     entry_fee: float
     exit_fee: float
     total_fees: float
-    # Net PnL = gross PnL - entry fee - exit fee.
+    # Net PnL = gross PnL - entry fee - exit fee + funding_pnl.
     net_pnl: float
+    # Funding PnL attributable to this trade (settled while the position
+    # was open, before exit).
+    funding_pnl: float = 0.0
 
     @property
     def realized_pnl(self) -> float:
@@ -142,12 +147,20 @@ class ExecutedTrade:
 @dataclass(frozen=True)
 class OpenPosition:
     """An open position at the end of available data (unrealized, never
-    silently closed)."""
+    silently closed).
+
+    ``unrealized_pnl`` includes both mark-to-market PnL and accumulated
+    funding PnL.
+    """
 
     position: Position
     mark_price: float
     mark_timestamp_utc: datetime.datetime
     unrealized_pnl: float
+    # Accumulated funding PnL while the position was open.
+    funding_pnl: float = 0.0
+    # Number of funding payments applied to this position.
+    funding_payments_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -170,17 +183,20 @@ class EquitySnapshot:
         Cash wallet balance (fees deducted, margin reserved but not
         deducted).
     equity : float
-        Wallet balance + unrealized PnL.
+        Wallet balance + unrealized PnL (including accumulated funding).
     realized_pnl : float
         Cumulative realized net PnL.
     unrealized_pnl : float
-        Unrealized PnL on the open position marked at the last close.
+        Unrealized PnL on the open position marked at the last close
+        (including accumulated funding).
     used_margin : float
         Initial margin currently reserved.
     available_margin : float
         Equity - used margin.
     cumulative_fees : float
         Cumulative fees paid to date.
+    cumulative_funding_pnl : float
+        Cumulative funding PnL paid/received to date.
     """
 
     timestamp_utc: datetime.datetime
@@ -191,6 +207,7 @@ class EquitySnapshot:
     used_margin: float
     available_margin: float
     cumulative_fees: float
+    cumulative_funding_pnl: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -211,6 +228,19 @@ class BacktestResult:
     final_equity: float
     final_used_margin: float
     final_available_margin: float
+    # Cumulative funding PnL across all settled positions.
+    total_funding_pnl: float = 0.0
+    # Number of funding payments applied.
+    funding_payments_count: int = 0
+    # Realized gross PnL (sum of closed trade gross PnL, before fees/funding).
+    # None when not explicitly set (e.g. results constructed manually).
+    realized_gross_pnl: float | None = None
+    # Unrealized gross PnL (mark-to-market of open position, before funding).
+    # None when not explicitly set (e.g. results constructed manually).
+    unrealized_gross_pnl: float | None = None
+    # Realized net PnL (sum of closed trade net_pnl, after fees + funding).
+    # None when not explicitly set (e.g. results constructed manually).
+    realized_net_pnl: float | None = None
 
     @property
     def trade_count(self) -> int:

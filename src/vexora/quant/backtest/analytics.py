@@ -20,6 +20,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from enum import Enum
 from typing import Any
 
+from .engine import BacktestEngine
 from .models import BacktestResult, EquitySnapshot, ExecutedTrade, OpenPosition
 
 _UTC = datetime.timezone.utc
@@ -47,11 +48,16 @@ class PerformanceMetrics:
     total_return_pct: float | None
 
     # ------------------------------------------------------------------
-    # Realized / unrealized / fees
+    # Realized / unrealized / fees / funding
     # ------------------------------------------------------------------
     realized_net_pnl: float
     unrealized_pnl: float
     total_fees: float
+    total_funding_pnl: float
+    funding_payments_count: int
+    # Gross PnL components (before fees/funding) for reconciliation.
+    realized_gross_pnl: float
+    unrealized_gross_pnl: float
 
     # ------------------------------------------------------------------
     # Trade statistics
@@ -278,6 +284,10 @@ def calculate_performance(
         result.open_position.unrealized_pnl if result.open_position is not None else 0.0
     )
     total_fees = result.total_fees
+    total_funding_pnl = result.total_funding_pnl
+    funding_payments_count = result.funding_payments_count
+    realized_gross_pnl = result.realized_gross_pnl
+    unrealized_gross_pnl = result.unrealized_gross_pnl
 
     # Drawdown.
     (
@@ -303,9 +313,33 @@ def calculate_performance(
         max_drawdown_pct,
         sharpe_ratio,
         sortino_ratio,
+        total_funding_pnl,
     ):
         if value is not None and not math.isfinite(value):
             raise ValueError(f"non-finite metric value: {value!r}")
+
+    # Accounting reconciliation identity:
+    # final_equity - initial_balance = realized_gross_pnl +
+    #     unrealized_gross_pnl - total_fees + total_funding_pnl
+    # Only validate when gross PnL components are explicitly set
+    # (results from BacktestEngine). Manually constructed results may
+    # not have these fields populated.
+    if realized_gross_pnl is not None and unrealized_gross_pnl is not None:
+        reconciled_pnl = (
+            realized_gross_pnl
+            + unrealized_gross_pnl
+            - total_fees
+            + total_funding_pnl
+        )
+        actual_pnl = final_equity - initial_balance
+        if not math.isclose(reconciled_pnl, actual_pnl, rel_tol=1e-9, abs_tol=1e-9):
+            raise ValueError(
+                "accounting reconciliation failed: "
+                f"realized_gross_pnl({realized_gross_pnl}) + "
+                f"unrealized_gross_pnl({unrealized_gross_pnl}) - "
+                f"total_fees({total_fees}) + total_funding_pnl({total_funding_pnl}) "
+                f"= {reconciled_pnl}, but final_equity - initial_balance = {actual_pnl}"
+            )
 
     return PerformanceMetrics(
         initial_balance=initial_balance,
@@ -315,6 +349,10 @@ def calculate_performance(
         realized_net_pnl=realized_net_pnl,
         unrealized_pnl=unrealized_pnl,
         total_fees=total_fees,
+        total_funding_pnl=total_funding_pnl,
+        funding_payments_count=funding_payments_count,
+        realized_gross_pnl=realized_gross_pnl,
+        unrealized_gross_pnl=unrealized_gross_pnl,
         closed_trades=closed_trades,
         winning_trades=winning_trades,
         losing_trades=losing_trades,
@@ -451,6 +489,7 @@ def build_backtest_report(
         "schema_version": "vexora.backtest.report.v1",
         "symbol": result.symbol,
         "timeframe_minutes": timeframe_minutes,
+        "timing_policy": BacktestEngine.timing_policy,
         "performance": _to_jsonable(metrics),
         "trade_summary": {
             "closed_trades": metrics.closed_trades,
@@ -462,6 +501,32 @@ def build_backtest_report(
             "average_loss": metrics.average_loss,
             "profit_factor": metrics.profit_factor,
             "expectancy": metrics.expectancy,
+        },
+        "funding_summary": {
+            "total_funding_pnl": metrics.total_funding_pnl,
+            "funding_payments_count": metrics.funding_payments_count,
+        },
+        "reconciliation": {
+            "realized_gross_pnl": metrics.realized_gross_pnl,
+            "unrealized_gross_pnl": metrics.unrealized_gross_pnl,
+            "realized_net_pnl": metrics.realized_net_pnl,
+            "total_fees": metrics.total_fees,
+            "total_funding_pnl": metrics.total_funding_pnl,
+            "final_equity_minus_initial_balance": metrics.final_equity
+            - metrics.initial_balance,
+            "identity_holds": (
+                metrics.realized_gross_pnl is not None
+                and metrics.unrealized_gross_pnl is not None
+                and math.isclose(
+                    metrics.realized_gross_pnl
+                    + metrics.unrealized_gross_pnl
+                    - metrics.total_fees
+                    + metrics.total_funding_pnl,
+                    metrics.final_equity - metrics.initial_balance,
+                    rel_tol=1e-9,
+                    abs_tol=1e-9,
+                )
+            ),
         },
         "execution_diagnostics": _build_execution_diagnostics(result),
         "trades": [
@@ -482,6 +547,7 @@ def build_backtest_report(
                 "entry_fee": t.entry_fee,
                 "exit_fee": t.exit_fee,
                 "total_fees": t.total_fees,
+                "funding_pnl": t.funding_pnl,
                 "net_pnl": t.net_pnl,
             }
             for t in trades
@@ -496,6 +562,7 @@ def build_backtest_report(
                 "used_margin": s.used_margin,
                 "available_margin": s.available_margin,
                 "cumulative_fees": s.cumulative_fees,
+                "cumulative_funding_pnl": s.cumulative_funding_pnl,
             }
             for s in result.equity_curve
         ],
@@ -503,6 +570,7 @@ def build_backtest_report(
 
     if result.open_position is not None:
         p = result.open_position.position
+        mark_to_market_pnl = result.open_position.unrealized_pnl - result.open_position.funding_pnl
         report["open_position"] = {
             "symbol": p.symbol,
             "side": p.side.value,
@@ -512,6 +580,9 @@ def build_backtest_report(
             "mark_price": result.open_position.mark_price,
             "mark_timestamp_utc": _isoformat(result.open_position.mark_timestamp_utc),
             "unrealized_pnl": result.open_position.unrealized_pnl,
+            "unrealized_trading_pnl": mark_to_market_pnl,
+            "funding_pnl": result.open_position.funding_pnl,
+            "funding_payments_count": result.open_position.funding_payments_count,
         }
     else:
         report["open_position"] = None
