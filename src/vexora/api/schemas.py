@@ -9,6 +9,7 @@ over the existing Research Engine — no business logic is duplicated.
 from __future__ import annotations
 
 from datetime import datetime
+from enum import Enum
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -241,6 +242,48 @@ class ComparisonRequest(BaseModel):
 
     run_ids: list[str] = Field(..., min_length=2, max_length=10)
 
+    @field_validator("run_ids")
+    @classmethod
+    def _validate_unique_run_ids(cls, v: list[str]) -> list[str]:
+        """Reject duplicate run IDs while preserving caller order."""
+        seen: set[str] = set()
+        duplicates: list[str] = []
+        for run_id in v:
+            if run_id in seen and run_id not in duplicates:
+                duplicates.append(run_id)
+            seen.add(run_id)
+        if duplicates:
+            raise ValueError(
+                "run_ids must be unique; duplicate IDs: "
+                + ", ".join(repr(d) for d in duplicates)
+            )
+        return v
+
+
+class Comparability(str, Enum):
+    """Metric- or comparison-level comparability classification."""
+
+    comparable = "comparable"
+    conditional = "conditional"
+    not_comparable = "not_comparable"
+
+
+class MetricComparabilityEntry(BaseModel):
+    """Comparability classification for a single comparison metric."""
+
+    key: str
+    label: str
+    comparability: Comparability
+    reason: str | None = None
+
+
+class ConfigDifference(BaseModel):
+    """A configuration dimension that differs across the compared runs."""
+
+    dimension: str
+    label: str
+    values: list[str]
+
 
 class RunComparisonRow(BaseModel):
     """Single row in a side-by-side comparison."""
@@ -261,12 +304,16 @@ class RunComparisonRow(BaseModel):
     profit_factor: float | None
     expectancy: float | None
     max_drawdown: float | None
+    max_drawdown_pct: float | None = None
     sharpe_ratio: float | None
     sortino_ratio: float | None
     num_folds: int | None
     profitable_folds: int | None
     losing_folds: int | None
     sum_fold_pnl: float | None
+    cost_config: dict = Field(default_factory=dict)
+    portfolio_config: dict = Field(default_factory=dict)
+    funding_dataset_id: str | None = None
 
 
 class ComparisonResponse(BaseModel):
@@ -276,6 +323,13 @@ class ComparisonResponse(BaseModel):
     compatible: bool
     incompatibility_notes: list[str]
     runs: list[RunComparisonRow]
+    comparison_class: Comparability = Comparability.comparable
+    metric_comparability: list[MetricComparabilityEntry] = Field(
+        default_factory=list
+    )
+    warnings: list[str] = Field(default_factory=list)
+    differences: list[ConfigDifference] = Field(default_factory=list)
+    incompatibility_reasons: list[str] = Field(default_factory=list)
 
 
 # ----------------------------------------------------------------------
@@ -394,6 +448,9 @@ __all__: list[str] = [
     "ComparisonRequest",
     "RunComparisonRow",
     "ComparisonResponse",
+    "Comparability",
+    "MetricComparabilityEntry",
+    "ConfigDifference",
     "BacktestRequest",
     "BacktestResponse",
     "WalkForwardRequest",

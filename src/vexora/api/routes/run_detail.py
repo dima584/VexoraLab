@@ -34,11 +34,8 @@ router = APIRouter()
 async def get_run(run_id: str) -> RunDetailResponse:
     """Get a single research run by ID."""
     registry = get_registry()
-    try:
-        record = registry.get_run(run_id)
-    except Exception:
-        registry.close()
-        raise
+    # Raises RunNotFoundError (handled globally -> 404) for unknown IDs.
+    record = registry.get_run(run_id)
 
     # Build the response from the registry record
     trades: list[TradeSummary] = []

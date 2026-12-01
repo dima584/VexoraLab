@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .deps import get_catalog, get_registry
 from .routes import health, overview, datasets, runs, backtest, compare, run_detail
 from .schemas import ErrorResponse
+from vexora.quant.backtest.research.registry import RunNotFoundError
 
 
 def create_app() -> FastAPI:
@@ -75,6 +76,18 @@ def create_app() -> FastAPI:
             status_code=409,
             content=ErrorResponse(
                 error="conflict",
+                message=str(exc),
+            ).model_dump(),
+        )
+
+    @app.exception_handler(RunNotFoundError)
+    async def run_not_found_handler(request, exc: RunNotFoundError):
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse(
+            status_code=404,
+            content=ErrorResponse(
+                error="not_found",
                 message=str(exc),
             ).model_dump(),
         )
