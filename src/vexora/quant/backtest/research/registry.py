@@ -263,7 +263,7 @@ class ExperimentComparison:
 
 
 def _repo_root() -> pathlib.Path:
-    return pathlib.Path(__file__).resolve().parent.parent.parent.parent
+    return pathlib.Path(__file__).resolve().parents[5]
 
 
 def _registry_db_path() -> pathlib.Path:
@@ -481,8 +481,7 @@ class ResearchRunRegistry:
             cost_config=result.cost_config,
             portfolio_config=result.portfolio_config,
             funding_timing_policy=timing_policy_str,
-            initial_balance=result.backtest_result.final_wallet_balance
-            - result.performance_metrics.total_net_pnl,
+            initial_balance=float(result.portfolio_config["initial_balance"]),
             final_equity=result.backtest_result.final_equity,
             total_net_pnl=result.performance_metrics.total_net_pnl,
             realized_net_pnl=result.performance_metrics.realized_net_pnl,
@@ -493,10 +492,9 @@ class ResearchRunRegistry:
             win_rate=result.performance_metrics.win_rate,
             profit_factor=result.performance_metrics.profit_factor,
             expectancy=result.performance_metrics.expectancy,
-            max_drawdown=result.backtest_result.final_equity
-            - max(
-                s.equity for s in result.backtest_result.equity_curve
-            ) if result.backtest_result.equity_curve else 0.0,
+            max_drawdown=float(
+                result.performance_metrics.max_drawdown_absolute
+            ),
             sharpe_ratio=result.performance_metrics.sharpe_ratio,
             sortino_ratio=result.performance_metrics.sortino_ratio,
             num_folds=None,
@@ -991,7 +989,7 @@ class ResearchRunRegistry:
                    report_schema_version
             FROM research_runs
             {where_clause}
-            ORDER BY created_at_utc ASC
+            ORDER BY created_at_utc DESC
         """
         if limit is not None:
             sql += f" LIMIT {int(limit)}"

@@ -35,6 +35,7 @@ class _FakeResult:
 
     def __init__(self) -> None:
         self.dataset_id = _DATASET_ID
+        self.funding_dataset_id = None
         self.symbol = _SYMBOL
         self.tf_minutes = _TF
         self.strategy_name = "SMA Crossover"
@@ -71,6 +72,8 @@ class _FakeResult:
         self.performance_metrics.total_net_pnl = -10.0
         self.performance_metrics.total_return_pct = -1.0
         self.performance_metrics.total_fees = 0.0
+        self.performance_metrics.total_funding_pnl = 0.0
+        self.performance_metrics.funding_payments_count = 0
         self.performance_metrics.max_drawdown_absolute = 5.0
         self.performance_metrics.max_drawdown_pct = 0.5
         self.performance_metrics.sharpe_ratio = None

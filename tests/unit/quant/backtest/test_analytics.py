@@ -1,4 +1,4 @@
-"""Unit tests for vexora.quant.backtest analytics (Task 1.3).
+"""Unit tests for vexora.quant.backtest.research.analytics (Task 1.3).
 
 Hand-calculated synthetic cases. No exchange API calls.
 """
@@ -144,6 +144,11 @@ def _result(
         final_equity=(last.equity if last is not None else initial_balance),
         final_used_margin=0.0,
         final_available_margin=(last.equity if last is not None else initial_balance),
+        total_funding_pnl=0.0,
+        funding_payments_count=0,
+        realized_gross_pnl=None,
+        unrealized_gross_pnl=None,
+        realized_net_pnl=None,
     )
 
 
@@ -251,14 +256,8 @@ class TestDrawdown(unittest.TestCase):
         metrics = calculate_performance(_result(equity_curve=equity), timeframe_minutes=60)
         self.assertEqual(metrics.max_drawdown_absolute, 200.0)
         self.assertAlmostEqual(metrics.max_drawdown_pct, 200.0 / 1100.0 * 100.0)
-        self.assertEqual(
-            metrics.max_drawdown_peak_timestamp,
-            _START + datetime.timedelta(minutes=60),
-        )
-        self.assertEqual(
-            metrics.max_drawdown_trough_timestamp,
-            _START + datetime.timedelta(minutes=180),
-        )
+        self.assertEqual(metrics.max_drawdown_peak_timestamp, _snap(60, 0).timestamp_utc)
+        self.assertEqual(metrics.max_drawdown_trough_timestamp, _snap(180, 0).timestamp_utc)
 
     def test_no_drawdown(self) -> None:
         equity = [_snap(0, 1000.0), _snap(60, 1100.0), _snap(120, 1200.0)]
@@ -421,7 +420,6 @@ class TestJSONReport(unittest.TestCase):
         self.assertEqual(len(report["equity_curve"]), 2)
         self.assertEqual(report["trade_summary"]["closed_trades"], 1)
         self.assertEqual(report["trade_summary"]["winning_trades"], 1)
-
 
 class TestExecutionDiagnostics(unittest.TestCase):
     """Execution diagnostics: rejection reasons, accepted vs executed counts."""
@@ -691,7 +689,6 @@ class TestNoClobberReportExport(unittest.TestCase):
             import shutil
 
             shutil.rmtree(tmpdir, ignore_errors=True)
-
 
 if __name__ == "__main__":
     unittest.main()

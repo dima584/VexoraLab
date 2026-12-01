@@ -106,3 +106,15 @@ $RECYCLE.BIN/
 # Local DuckDB catalogs and generated research reports
 /data/catalog/
 /reports/
+
+# Frontend dependencies
+**/node_modules/
+
+# Frontend generated assets
+/apps/web/dist/
+/apps/web/.vite/
+
+# Local runtime DuckDB databases
+/data/registry/
+/src/vexora/data/registry/*.duckdb
+/src/vexora/data/registry/*.wal
