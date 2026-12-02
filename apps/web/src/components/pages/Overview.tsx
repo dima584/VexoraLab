@@ -1,13 +1,26 @@
 import { useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
-import { pnlColor } from '@/lib/utils';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { pnlColor, formatCurrency, formatTimestamp } from '@/lib/utils';
 import { apiClient } from '@/lib/api';
-import { OverviewResponse } from '@/api/types';
+import { OverviewResponse, EquityPoint } from '@/api/types';
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  Legend,
+} from 'recharts';
 
 export function OverviewPage() {
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [equityCurve, setEquityCurve] = useState<EquityPoint[]>([]);
   const [loading, setLoading] = useState(true);
+  const [equityLoading, setEquityLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -22,6 +35,42 @@ export function OverviewPage() {
         setLoading(false);
       });
   }, []);
+
+  useEffect(() => {
+    const runId = overview?.latest_run?.run_id;
+    if (!runId) {
+      setEquityCurve([]);
+      setEquityLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    const fetchEquityCurve = async () => {
+      setEquityCurve([]);
+      setEquityLoading(true);
+      try {
+        const runDetail = await apiClient.runDetail(runId);
+        if (!cancelled) {
+          setEquityCurve(runDetail.equity_curve || []);
+        }
+      } catch {
+        if (!cancelled) {
+          setEquityCurve([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setEquityLoading(false);
+        }
+      }
+    };
+
+    fetchEquityCurve();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [overview?.latest_run?.run_id]);
 
   if (loading) {
     return (
@@ -89,9 +138,69 @@ export function OverviewPage() {
           <CardTitle>Equity Curve</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="h-64 flex items-center justify-center text-slate-400">
-            <p>Equity curve chart will be displayed here when trades are available.</p>
-          </div>
+          {equityLoading ? (
+            <div className="h-64 flex items-center justify-center text-slate-400">
+              <div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin" />
+              <p className="ml-4 text-sm">Loading equity curve...</p>
+            </div>
+          ) : equityCurve.length === 0 ? (
+            <EmptyState
+              title="No equity curve data"
+              description="Equity curve data is not available for the latest run."
+            />
+          ) : (
+            <div className="h-80">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={equityCurve} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="equityGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
+                  <XAxis
+                    dataKey="timestamp_utc"
+                    tickFormatter={(value) => formatTimestamp(value)}
+                    tick={{ fill: '#94a3b8', fontSize: 11 }}
+                    axisLine={{ stroke: '#374151' }}
+                    tickLine={{ stroke: '#374151' }}
+                    interval="preserveStartEnd"
+                  />
+                  <YAxis
+                    tickFormatter={(value) => formatCurrency(value)}
+                    tick={{ fill: '#94a3b8', fontSize: 11 }}
+                    axisLine={{ stroke: '#374151' }}
+                    tickLine={{ stroke: '#374151' }}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#1e293b',
+                      border: '1px solid #334155',
+                      borderRadius: '8px',
+                      boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)',
+                    }}
+                    labelFormatter={(value) => formatTimestamp(value)}
+                    formatter={(value: number) => [formatCurrency(value), 'Equity']}
+                  />
+                  <Legend
+                    wrapperStyle={{ paddingTop: '8px' }}
+                    iconType="circle"
+                    iconSize={8}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="equity"
+                    stroke="#10b981"
+                    strokeWidth={2}
+                    fillOpacity={1}
+                    fill="url(#equityGradient)"
+                    name="Equity"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </CardContent>
       </Card>
 

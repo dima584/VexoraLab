@@ -23,7 +23,7 @@ from vexora.data.symbols import sanitize_symbol_for_path
 
 
 def _repo_root() -> pathlib.Path:
-    return pathlib.Path(__file__).resolve().parent.parent.parent.parent
+    return pathlib.Path(__file__).resolve().parents[4]
 
 
 def _manifests_root() -> pathlib.Path:

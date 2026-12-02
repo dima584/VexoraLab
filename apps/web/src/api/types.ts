@@ -146,6 +146,24 @@ export interface ComparisonRequest {
   run_ids: string[];
 }
 
+export type Comparability =
+  | 'comparable'
+  | 'conditional'
+  | 'not_comparable';
+
+export interface MetricComparabilityEntry {
+  key: string;
+  label: string;
+  comparability: Comparability;
+  reason: string | null;
+}
+
+export interface ConfigDifference {
+  dimension: string;
+  label: string;
+  values: string[];
+}
+
 export interface RunComparisonRow {
   run_id: string;
   run_type: string;
@@ -163,12 +181,16 @@ export interface RunComparisonRow {
   profit_factor: number | null;
   expectancy: number | null;
   max_drawdown: number | null;
+  max_drawdown_pct: number | null;
   sharpe_ratio: number | null;
   sortino_ratio: number | null;
   num_folds: number | null;
   profitable_folds: number | null;
   losing_folds: number | null;
   sum_fold_pnl: number | null;
+  cost_config: Record<string, unknown>;
+  portfolio_config: Record<string, unknown>;
+  funding_dataset_id: string | null;
 }
 
 export interface ComparisonResponse {
@@ -176,6 +198,11 @@ export interface ComparisonResponse {
   compatible: boolean;
   incompatibility_notes: string[];
   runs: RunComparisonRow[];
+  comparison_class: Comparability;
+  metric_comparability: MetricComparabilityEntry[];
+  warnings: string[];
+  differences: ConfigDifference[];
+  incompatibility_reasons: string[];
 }
 
 export interface BacktestRequest {

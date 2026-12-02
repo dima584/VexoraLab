@@ -226,12 +226,13 @@ export function RunBacktestPage() {
                   id="funding_dataset_id"
                   className={selectClassName}
                   value={formData.funding_dataset_id ?? ''}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    const fundingDatasetId = event.currentTarget.value || null;
                     setFormData((current) => ({
                       ...current,
-                      funding_dataset_id: event.currentTarget.value || null,
-                    }))
-                  }
+                      funding_dataset_id: fundingDatasetId,
+                    }));
+                  }}
                   disabled={datasetsLoading || !selectedDataset}
                 >
                   <option value="">No funding data</option>
