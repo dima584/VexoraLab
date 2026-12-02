@@ -94,7 +94,7 @@ The goal is not merely to run backtests, but to rigorously validate whether a st
 | **Charts** | Recharts |
 | **Routing** | React Router v6 |
 | **Testing** | pytest (backend), TypeScript strict mode (frontend) |
-| **Linting** | Ruff (Python), ESLint/TypeScript (frontend) |
+| **Linting** | Ruff (Python) |
 | **Package Manager** | uv (Python), npm (frontend) |
 
 ---
@@ -125,8 +125,8 @@ VexoraLab/
 │   └── vexora/
 │       ├── __init__.py
 │       ├── api/                    # FastAPI application
-│       │   ├── main.py
-│       │   ├── deps.py
+│       │   ├── main.py             # App factory, CORS, exception handlers
+│       │   ├── deps.py             # Dependency injection (catalog, registry)
 │       │   ├── schemas.py          # Pydantic request/response models
 │       │   ├── comparison.py       # Experiment comparison logic
 │       │   └── routes/             # API route modules
@@ -135,7 +135,9 @@ VexoraLab/
 │       │       ├── datasets.py
 │       │       ├── runs.py
 │       │       ├── backtest.py
-│       │       └── compare.py
+│       │       ├── compare.py
+│       │       ├── run_detail.py
+│       │       └── walkforward.py
 │       ├── data/                   # Market data layer
 │       │   ├── __init__.py
 │       │   ├── contracts.py        # OHLCV, FundingRate, ExchangeInfo models
@@ -268,7 +270,7 @@ python examples/run_historical_backtest.py \
 
 Or via API:
 ```
-POST /runs/backtest
+POST /api/runs/backtest
 ```
 
 ### Walk-Forward Validation
@@ -280,6 +282,11 @@ python examples/run_walk_forward.py \
   --lookback-days 60 \
   --test-days 30 \
   --step-days 30
+```
+
+Or via API:
+```
+POST /api/runs/walk-forward
 ```
 
 ### Execution Simulation
@@ -307,7 +314,7 @@ Each run produces:
 - Aggregate statistics: total runs, dataset counts
 - Latest run key metrics (net PnL, return %, max drawdown, Sharpe)
 - Latest run equity curve chart (Recharts AreaChart)
-- Recent runs table with pagination
+- Recent runs table
 
 ### Run Detail Page
 | Section | Visualization |
@@ -358,17 +365,6 @@ cd apps\web
 npm install
 ```
 
-### Environment Variables
-Create `.env` in project root (not committed):
-```env
-# Optional: Binance API credentials for data ingestion
-BINANCE_API_KEY=your_key
-BINANCE_API_SECRET=your_secret
-
-# Frontend API base (defaults to /api via Vite proxy)
-VITE_API_BASE=/api
-```
-
 ### Running Tests
 ```powershell
 # Backend tests (400+ unit tests)
@@ -403,7 +399,7 @@ Base path: `/api`
 | Group | Endpoints | Description |
 |-------|-----------|-------------|
 | **Health** | `GET /health` | Service health check |
-| **Overview** | `GET /overview` | Dashboard summary: run counts, latest run metrics, equity curve data |
+| **Overview** | `GET /overview` | Dashboard summary: run counts, latest run metrics |
 | **Datasets** | `GET /datasets` | List registered OHLCV and funding datasets with metadata |
 | **Runs** | `GET /runs` | Paginated, filterable list of research runs |
 | | `GET /runs/{run_id}` | Full run detail: config, trades, equity curve, metrics, report |
@@ -425,7 +421,7 @@ All endpoints return JSON. Error responses follow `{ "error": "...", "message": 
 | ✅ | Experiment comparison with compatibility assessment |
 | ✅ | Initial visual analytics dashboard (Overview, Run Detail, Compare) |
 | 🔄 | Expanded historical multi-asset data coverage |
-| 🔄 | Historical signal and execution integration (Finanse Bot archive) |
+| 🔄 | Historical signal and execution integration |
 | ⏳ | Unified Signal Research Engine |
 | ⏳ | ML feature/label research workflows |
 | ⏳ | Advanced walk-forward robustness and regime analysis |
